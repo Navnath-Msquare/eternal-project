@@ -1,0 +1,24 @@
+{
+  "name": "firebase-backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "build": "npm --prefix functions run build",
+    "start": "npm --prefix functions run build && node scripts/run-firebase.cjs emulators:start --project demo-eternal-week1 --import=./.emulator-data --export-on-exit=./.emulator-data",
+    "seed:local": "node scripts/seed-local-admin.cjs --email admin@eternal.local --password Admin@12345 --role super_admin --name \"Super Admin\"",
+    "db:sync": "npm --prefix functions run build && node scripts/setup-and-sync-mongodb.cjs",
+    "test:emulators": "npm --prefix functions run build && node scripts/run-firebase.cjs emulators:exec --project demo-eternal-week1 --only firestore,storage \"npm --prefix functions test\"",
+    "test": "npm --prefix functions test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "firebase-tools": "^15.38.1"
+  }
+}

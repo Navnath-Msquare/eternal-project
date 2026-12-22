@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdminClaim() {
+      return isSignedIn()
+        && ('admin' in request.auth.token)
+        && request.auth.token.admin == true;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isValidVerificationMedia() {
+      return request.resource != null
+        && (
+          (request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*'))
+          || (request.resource.size < 30 * 1024 * 1024 && request.resource.contentType.matches('video/.*'))
+        );
+    }
+
+    // User profile photos: never publicly accessible; owner or signed-in access only when enabled
+    match /users/{userId}/photos/{fileName} {
+      allow read: if isOwner(userId) || isAdminClaim();
+      allow write: if isOwner(userId) && isValidImageUpload();
+    }
+
+    // Private identity verification photos & 5-second verification videos: strictly restricted to owner and authorized admins
+    match /verifications/{userId}/{allPaths=**} {
+      allow read: if isOwner(userId) || isAdminClaim();
+      allow write: if isOwner(userId) && isValidVerificationMedia();
+    }
+
+    // Report evidence attachments: restricted to authorized admins only
+    match /reports/{allPaths=**} {
+      allow read: if isAdminClaim();
+      allow write: if false;
+    }
+
+    // Admin assets: restricted to authorized admins only
+    match /admin/{allPaths=**} {
+      allow read, write: if isAdminClaim();
+    }
+
+    // Deny all other storage access by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

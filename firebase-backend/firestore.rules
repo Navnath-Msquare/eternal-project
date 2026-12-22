@@ -1,0 +1,209 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin access requires BOTH a verified Firebase Auth custom claim (admin == true)
+    // AND an active document in the server-managed adminUsers collection.
+    function isActiveAdmin() {
+      return isSignedIn()
+        && ('admin' in request.auth.token)
+        && request.auth.token.admin == true
+        && exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/adminUsers/$(request.auth.uid)).data.isActive == true;
+    }
+
+    // 1. Users collection (private user profile & account state)
+    // Creation is strictly handled server-side by the registerUser Cloud Function
+    // to enforce 18+ eligibility, duplicate prevention, and server timestamps.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isActiveAdmin();
+      allow create: if false;
+      allow update: if isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'uid',
+          'userCode',
+          'phoneNumber',
+          'dateOfBirth',
+          'dobIso',
+          'age',
+          'role',
+          'isAdmin',
+          'adminRole',
+          'isVerified',
+          'verificationStatus',
+          'verificationRejectionReason',
+          'selfieVerification',
+          'subscriptionStatus',
+          'subscriptionExpiresAt',
+          'latestOrderId',
+          'orderIds',
+          'accountStatus',
+          'registrationCompleted',
+          'moderationReason',
+          'safetyScreeningStatus',
+          'safetyRiskLevel',
+          'waitlistStatus',
+          'createdAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Server-managed phone uniqueness index (never exposed to clients)
+    match /phoneRegistrations/{phoneKey} {
+      allow read, write: if false;
+    }
+
+    // Precise user coordinates: strictly owner-only, never readable by other users
+    match /userLocations/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // 2. User preferences (discovery filters, notification settings)
+    match /userPreferences/{userId} {
+      allow read: if isOwner(userId) || isActiveAdmin();
+      allow create, update: if isOwner(userId)
+        && request.resource.data.userId == userId;
+      allow delete: if false;
+    }
+
+    // 3. Swipes (created/validated via Cloud Functions in future weeks)
+    match /swipes/{swipeId} {
+      allow read: if (isSignedIn() && resource.data.swiperId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 4. Matches (created/managed via Cloud Functions in future weeks)
+    match /matches/{matchId} {
+      allow read: if (isSignedIn() && request.auth.uid in resource.data.participantIds) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 5. Messages (managed via Cloud Functions / chat rules in future weeks)
+    match /messages/{messageId} {
+      allow read: if (isSignedIn() && request.auth.uid in resource.data.participantIds) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 6. Reports (safety reports; restricted to active admins and reporter)
+    match /reports/{reportId} {
+      allow read: if (isSignedIn() && resource.data.reporterId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 7. Blocks (user block records)
+    match /blocks/{blockId} {
+      allow read: if (isSignedIn() && resource.data.blockerId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 8. Verifications (identity/photo verification records — strictly private)
+    match /verifications/{verificationId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 9. Subscriptions & Orders (payment & purchase history — strictly server-written)
+    match /subscriptions/{subscriptionId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /orders/{orderId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 10. Notifications (user notifications)
+    match /notifications/{notificationId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isActiveAdmin();
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt']);
+      allow create, delete: if false;
+    }
+
+    // 11. Admin users (server-managed only; never writable by clients)
+    match /adminUsers/{adminId} {
+      allow read: if (isSignedIn() && ('admin' in request.auth.token) && request.auth.token.admin == true && isOwner(adminId)) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 12. Admin logs (immutable audit trail — server-written only)
+    match /adminLogs/{logId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // 13. App settings (admin-managed configuration)
+    match /appSettings/public {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /appSettings/{settingId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Server-managed daily like quota tracking (never writable by clients)
+    match /dailyLikeUsage/{usageId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Ephemeral typing indicators for match participants
+    match /typingIndicators/{indicatorId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+      allow write: if false;
+    }
+
+    // Private FCM device tokens (owner read only, server-written)
+    match /userDevices/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    // Server-only purchase tokens & receipts (NEVER readable by clients)
+    match /subscriptionTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // Verified payment audit events (active admin read only)
+    match /paymentEvents/{eventId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Admin notification campaigns
+    match /notificationCampaigns/{campaignId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Account deletion requests
+    match /deletionRequests/{userId} {
+      allow read: if isOwner(userId) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Ban & suspension appeals (owner and active admin read only, server-written)
+    match /banAppeals/{appealId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
