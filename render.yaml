@@ -10,7 +10,7 @@ services:
     healthCheckPath: /healthCheck
     envVars:
       - key: NODE_VERSION
-        value: "20"
+        value: "22"
       - key: APP_ENVIRONMENT
         value: production
       - key: MONGODB_ENV

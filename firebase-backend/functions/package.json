@@ -11,10 +11,11 @@
     "start": "node lib/server.js"
   },
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "private": true,
   "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
     "@tensorflow/tfjs-backend-cpu": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-converter": "^4.22.0",
