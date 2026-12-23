@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { LogOut, Menu, X } from 'lucide-react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Calendar, LogOut, Menu, Search, X } from 'lucide-react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { isUsingFirebaseEmulator } from '../config/firebase';
 import { ADMIN_NAV_ITEMS } from '../constants/navigation';
 import { useAuth } from '../context/AuthContext';
@@ -45,8 +45,11 @@ function formatDailyDate(date: Date): { shortDate: string; fullDate: string; tim
 export function DashboardLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
+  const [globalSearch, setGlobalSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const { user, signOut, isConfigured } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const syncDate = () => setCurrentDate(new Date());
@@ -56,10 +59,18 @@ export function DashboardLayout() {
         syncDate();
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
@@ -76,6 +87,16 @@ export function DashboardLayout() {
     await signOut();
   };
 
+  const handleQuickSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const q = globalSearch.trim();
+    if (!q) {
+      navigate('/users');
+      return;
+    }
+    navigate(`/users?q=${encodeURIComponent(q)}`);
+  };
+
   const renderNavLinks = (onNavigate?: () => void) => (
     <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Admin navigation">
       {ADMIN_NAV_ITEMS.map((item) => {
@@ -87,10 +108,10 @@ export function DashboardLayout() {
             onClick={onNavigate}
             className={({ isActive }) =>
               [
-                'group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                'group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all',
                 isActive
-                  ? 'bg-rose-50 text-rose-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                  ? 'bg-gradient-to-r from-[#F6D99F] to-[#E6B86E] font-semibold text-[#3B0610] shadow-md'
+                  : 'font-medium text-[#F5E4D3]/90 hover:bg-white/10 hover:text-white',
               ].join(' ')
             }
           >
@@ -99,7 +120,7 @@ export function DashboardLayout() {
                 <Icon
                   className={[
                     'h-4 w-4 shrink-0',
-                    isActive ? 'text-rose-600' : 'text-slate-400 group-hover:text-slate-600',
+                    isActive ? 'text-[#4B0815]' : 'text-[#E9C484]/80 group-hover:text-[#FFF4E0]',
                   ].join(' ')}
                   aria-hidden="true"
                 />
@@ -112,118 +133,149 @@ export function DashboardLayout() {
     </nav>
   );
 
+  const renderSidebarFooter = () => (
+    <div className="space-y-3 border-t border-white/10 p-4">
+      <div className="rounded-xl border border-[#E2BA78]/30 bg-[#27030A]/80 px-3.5 py-2.5 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-[#FFF4E0]">
+          <span
+            className={[
+              'h-2 w-2 rounded-full',
+              isConfigured ? 'bg-emerald-400' : 'bg-amber-400',
+            ].join(' ')}
+          />
+          <span>Platform Status</span>
+        </div>
+        <p className="mt-1 text-[11px] font-medium text-emerald-300">
+          {!isConfigured
+            ? 'Config Pending'
+            : isUsingFirebaseEmulator()
+              ? 'All Systems Online (Emulator)'
+              : 'All Systems Online'}
+        </p>
+      </div>
+      <p className="text-center text-[11px] text-[#E9C484]/60">
+        © 2026 Eternal. All rights reserved.
+      </p>
+    </div>
+  );
+
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      {/* Desktop Sidebar */}
-      <aside className="hidden border-r border-slate-200 bg-white lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col">
-        <div className="flex h-16 items-center border-b border-slate-200 px-5">
-          <AppLogo />
+    <div className="flex min-h-screen bg-[#FDF7F0] text-[#241316]">
+      {/* Desktop Deep Burgundy Sidebar */}
+      <aside className="hidden bg-gradient-to-b from-[#490814] via-[#3A050F] to-[#240309] text-white lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col">
+        <div className="flex h-18 items-center border-b border-white/10 px-5">
+          <AppLogo size="md" tone="light" />
         </div>
         {renderNavLinks()}
-        <div className="border-t border-slate-200 p-4">
-          <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
-            <p className="font-semibold text-slate-700">Platform Status</p>
-            <p className="mt-0.5">
-              Firebase:{' '}
-              {!isConfigured
-                ? 'Not configured'
-                : isUsingFirebaseEmulator()
-                  ? 'Local Emulator'
-                  : 'Live'}
-            </p>
-          </div>
-        </div>
+        {renderSidebarFooter()}
       </aside>
 
       {/* Mobile Navigation Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Mobile navigation">
           <div
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
             onClick={handleCloseMobileNav}
             aria-hidden="true"
           />
-          <div className="fixed inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl">
-            <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-              <AppLogo />
+          <div className="fixed inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-gradient-to-b from-[#490814] via-[#3A050F] to-[#240309] text-white shadow-2xl">
+            <div className="flex h-18 items-center justify-between border-b border-white/10 px-5">
+              <AppLogo size="md" tone="light" decorative />
               <button
                 type="button"
                 onClick={handleCloseMobileNav}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-lg p-2 text-[#F5E4D3] hover:bg-white/10 hover:text-white"
                 aria-label="Close navigation menu"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
             {renderNavLinks(handleCloseMobileNav)}
+            {renderSidebarFooter()}
           </div>
         </div>
       )}
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#EFE3D3] bg-[#FFFBF6]/95 px-4 backdrop-blur-xs sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="inline-flex items-center justify-center rounded-lg border border-[#E6D6C5] bg-white p-2 text-[#4B0815] hover:bg-[#FAF1E4] lg:hidden"
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold text-slate-900 sm:text-lg">
-                {currentNav.label}
-              </h1>
-              <p className="hidden truncate text-xs text-slate-500 sm:block">
-                {currentNav.description}
-              </p>
-            </div>
+
+            <h1 className="truncate text-base font-bold text-[#2E1318] sm:text-lg">
+              {currentNav.label}
+            </h1>
+
+            {/* Quick Global Search Bar (Ctrl + K) */}
+            <form
+              onSubmit={handleQuickSearchSubmit}
+              className="relative ml-2 hidden max-w-xs flex-1 md:block"
+            >
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#8C6A6E]"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder="Search anything... (Ctrl + K)"
+                className="w-full rounded-full border border-[#E8D9C8] bg-[#FAF3EB] py-1.5 pr-4 pl-9 text-xs text-[#241316] placeholder:text-[#8C6A6E] focus:border-[#7B0E24] focus:bg-white focus:outline-none"
+              />
+            </form>
           </div>
 
-          {/* Automatic Daily Date & Admin Profile Section */}
+          {/* Daily Date & Admin Profile Section */}
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div
               data-testid="dashboard-daily-date"
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-700 sm:px-3"
+              className="flex items-center gap-2 rounded-full border border-[#E8D9C8] bg-white px-3 py-1.5 text-[#3A1B20]"
               title={`Auto-updated daily date: ${fullDate} (${timeText})`}
             >
+              <Calendar className="hidden h-4 w-4 text-[#7B0E24] sm:block" aria-hidden="true" />
               <div className="text-left leading-tight">
-                <p className="text-xs font-semibold text-slate-900 sm:hidden">{shortDate}</p>
-                <p className="hidden text-xs font-semibold text-slate-900 sm:block">{fullDate}</p>
-                <p className="hidden text-[10px] font-medium text-slate-500 md:block">{timeText}</p>
+                <p className="text-xs font-semibold text-[#2E1318] sm:hidden">{shortDate}</p>
+                <p className="hidden text-xs font-semibold text-[#2E1318] sm:block">{fullDate}</p>
+                <p className="hidden text-[10px] font-medium text-[#7B5D5A] md:block">{timeText}</p>
               </div>
             </div>
 
             {user && (
-              <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-600 text-xs font-bold text-white">
+              <div className="flex items-center gap-2.5 rounded-full border border-[#E8D9C8] bg-white py-1 pr-2 pl-1.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7B0E24] to-[#490814] text-xs font-bold text-[#FFF4E0]">
                   {getInitials(user.displayName, user.email)}
                 </div>
                 <div className="hidden text-left sm:block">
-                  <p className="max-w-[160px] truncate text-xs font-semibold text-slate-900">
+                  <p className="max-w-[140px] truncate text-xs font-semibold text-[#241316]">
                     {user.displayName || user.email}
                   </p>
-                  <p className="text-[11px] font-medium text-rose-600">
+                  <p className="text-[11px] font-medium text-[#7B0E24]">
                     {formatRoleLabel(user.role)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                  className="inline-flex items-center gap-1 rounded-full p-1.5 text-xs font-medium text-[#6B4A4F] hover:bg-[#FAF1E4] hover:text-[#4B0815]"
                   aria-label="Sign out"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden md:inline">Sign out</span>
+                  <span className="hidden xl:inline">Sign out</span>
                 </button>
               </div>
             )}
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 p-4 sm:p-6">
           <div className="mx-auto max-w-7xl">
             <Outlet />
           </div>

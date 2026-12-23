@@ -31,6 +31,7 @@ export default function UploadPhotosScreen() {
   const { user, isConfigured, refreshProfile } = useMobileAuth();
 
   const [photos, setPhotos] = useState<ProfilePhotoItem[]>([]);
+  const [uploadedAssetKeys, setUploadedAssetKeys] = useState<string[]>([]);
   const [deletedStoragePaths, setDeletedStoragePaths] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploadingCount, setUploadingCount] = useState(0);
@@ -62,6 +63,14 @@ export default function UploadPhotosScreen() {
     };
   }, [isConfigured, user?.uid]);
 
+  const getAssetKey = (asset: ImageAssetInput): string => {
+    if (asset.assetId) return `id:${asset.assetId}`;
+    if (asset.fileName && typeof asset.fileSize === 'number') {
+      return `name:${asset.fileName}:${asset.fileSize}`;
+    }
+    return `uri:${asset.uri}`;
+  };
+
   const uploadPickedAssets = async (assets: ImageAssetInput[]) => {
     if (!user?.uid) {
       setError('Sign in before uploading photos.');
@@ -80,18 +89,57 @@ export default function UploadPhotosScreen() {
 
     try {
       const uploadedItems: ProfilePhotoItem[] = [];
+      const newlyAddedKeys: string[] = [];
+      const seenKeys = new Set(uploadedAssetKeys);
+      let workingPhotos = [...photos];
       let nextOrder = photos.length;
+      let duplicateSkipped = 0;
+
       for (const asset of batch) {
-        const uploaded = await uploadProfilePhotoAsset(user.uid, asset, nextOrder);
-        uploadedItems.push(uploaded);
-        nextOrder += 1;
+        const assetKey = getAssetKey(asset);
+        if (seenKeys.has(assetKey)) {
+          duplicateSkipped += 1;
+          continue;
+        }
+
+        try {
+          const uploaded = await uploadProfilePhotoAsset(
+            user.uid,
+            asset,
+            nextOrder,
+            workingPhotos
+          );
+          uploadedItems.push(uploaded);
+          workingPhotos = [...workingPhotos, uploaded];
+          seenKeys.add(assetKey);
+          newlyAddedKeys.push(assetKey);
+          nextOrder += 1;
+        } catch (itemErr) {
+          const msg = itemErr instanceof Error ? itemErr.message : '';
+          if (/duplicate/i.test(msg)) {
+            duplicateSkipped += 1;
+            continue;
+          }
+          throw itemErr;
+        }
       }
 
-      const nextPhotos = [...photos, ...uploadedItems].map((p, idx) => ({ ...p, order: idx }));
-      setPhotos(nextPhotos);
-      await persistProfilePhotos(nextPhotos, deletedStoragePaths);
-      setDeletedStoragePaths([]);
-      setNotice(`${nextPhotos.length}/${MAX_PROFILE_PHOTOS} photos saved to your profile.`);
+      if (uploadedItems.length > 0) {
+        const nextPhotos = [...photos, ...uploadedItems].map((p, idx) => ({ ...p, order: idx }));
+        setPhotos(nextPhotos);
+        setUploadedAssetKeys((prev) => [...prev, ...newlyAddedKeys]);
+        await persistProfilePhotos(nextPhotos, deletedStoragePaths);
+        setDeletedStoragePaths([]);
+        setNotice(`${nextPhotos.length}/${MAX_PROFILE_PHOTOS} photos saved to your profile.`);
+      }
+
+      if (duplicateSkipped > 0) {
+        setError(
+          duplicateSkipped === 1
+            ? 'Duplicate photo skipped — please upload 6 different photos.'
+            : `${duplicateSkipped} duplicate photos were skipped — all 6 photos must be unique.`
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to upload selected photo.');
     } finally {
@@ -147,6 +195,7 @@ export default function UploadPhotosScreen() {
       .filter((_, idx) => idx !== index)
       .map((item, idx) => ({ ...item, order: idx }));
     setPhotos(nextPhotos);
+    setUploadedAssetKeys([]);
     setDeletedStoragePaths(nextDeleted);
     setNotice(null);
     try {

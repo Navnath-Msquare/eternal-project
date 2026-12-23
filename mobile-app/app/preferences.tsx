@@ -19,6 +19,7 @@ import {
   persistSilentLocationToProfile,
   saveUserPreferences,
 } from '../src/services/profileService';
+import { safeGoBack } from '../src/utils/navigation';
 
 const MIN_DISTANCE_KM = 5;
 const MAX_DISTANCE_KM = 200;
@@ -236,7 +237,7 @@ export default function PreferencesScreen() {
       if (isOnboardingFlow) {
         router.replace('/upload-photos' as Href);
       } else {
-        router.back();
+        safeGoBack(router, '/settings');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save your preferences.');
@@ -253,7 +254,7 @@ export default function PreferencesScreen() {
           <View className="flex-row items-center justify-between">
             <Pressable
               onPress={() =>
-                isOnboardingFlow ? router.replace('/register' as Href) : router.back()
+                isOnboardingFlow ? router.replace('/register' as Href) : safeGoBack(router, '/settings')
               }
               className="h-9 w-9 items-center justify-center rounded-full"
               accessibilityLabel="Back"

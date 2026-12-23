@@ -10,9 +10,13 @@ import {
   LEGAL_SECTIONS,
   type LegalFilterKey,
 } from '../src/constants/privacyPolicyContent';
+import { useMobileAuth } from '../src/context/MobileAuthContext';
+import { safeGoBack } from '../src/utils/navigation';
 
 export default function PrivacyPolicyScreen() {
   const router = useRouter();
+  const { user } = useMobileAuth();
+  const fallbackRoute = user ? '/settings' : '/login';
   const [selectedFilter, setSelectedFilter] = useState<LegalFilterKey>('all');
 
   const visibleSections = useMemo(() => {
@@ -29,7 +33,7 @@ export default function PrivacyPolicyScreen() {
         <View className="flex-row items-center justify-between px-5 py-3.5">
           <Pressable
             testID="privacy-back-button"
-            onPress={() => router.back()}
+            onPress={() => safeGoBack(router, fallbackRoute)}
             className="h-9 w-9 items-center justify-center rounded-full bg-[#29070C]/75"
           >
             <Ionicons name="arrow-back" size={19} color="#FAF4EC" />
@@ -182,7 +186,7 @@ export default function PrivacyPolicyScreen() {
           <PrimaryButton
             label="I Understand & Close"
             variant="gold"
-            onPress={() => router.back()}
+            onPress={() => safeGoBack(router, fallbackRoute)}
           />
         </View>
       </ScrollView>

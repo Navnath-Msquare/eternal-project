@@ -23,6 +23,7 @@ import {
 } from '../src/constants/profile';
 import { useMobileAuth } from '../src/context/MobileAuthContext';
 import { GENDER_OPTIONS, type GenderOption } from '../src/services/phoneAuth';
+import { safeGoBack } from '../src/utils/navigation';
 import {
   computeClientProfileCompletion,
   loadUserProfileAndPreferences,
@@ -171,7 +172,12 @@ export default function EditProfileScreen() {
 
     setUploadingPhoto(true);
     try {
-      const uploaded = await uploadProfilePhotoAsset(user.uid, picked.assets[0], photos.length);
+      const uploaded = await uploadProfilePhotoAsset(
+        user.uid,
+        picked.assets[0],
+        photos.length,
+        photos
+      );
       setPhotos((prev) => [...prev, uploaded]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Photo upload failed.');
@@ -284,7 +290,7 @@ export default function EditProfileScreen() {
       <View className="bg-[#420C14] px-5 pt-3 pb-4">
         <View className="flex-row items-center justify-between">
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => safeGoBack(router, '/profile')}
             className="h-9 w-9 items-center justify-center rounded-full bg-[#29070C]/70"
           >
             <Ionicons name="arrow-back" size={19} color="#FAF4EC" />

@@ -24,6 +24,7 @@ import {
 } from '../../src/services/chatService';
 import { blockUserAccount } from '../../src/services/safetyService';
 import { colors } from '../../src/theme';
+import { safeGoBack } from '../../src/utils/navigation';
 
 export default function ChatScreen() {
   const router = useRouter();
@@ -117,7 +118,7 @@ export default function ChatScreen() {
         <View className="flex-row items-center justify-between border-b border-[#E5D8C9] bg-white px-4 py-3">
           <View className="flex-row items-center gap-2.5">
             <Pressable
-              onPress={() => router.back()}
+              onPress={() => safeGoBack(router, '/matches')}
               className="h-9 w-9 items-center justify-center rounded-full bg-[#FAF4EC]"
             >
               <Ionicons name="arrow-back" size={19} color="#1E1113" />

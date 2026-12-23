@@ -199,7 +199,7 @@ export async function analyzeHumanSelfieBase64(
   }
 
   const { meanLuma, stdLuma } = checkImageVariance(rgba, width, height);
-  if (meanLuma < 24) {
+  if (meanLuma < 16) {
     return {
       faceDetected: false,
       isRealHuman: false,
@@ -309,7 +309,7 @@ export async function analyzeHumanSelfieBase64(
   const detectedGender: 'man' | 'woman' | 'person' =
     primary.gender === 'male' ? 'man' : primary.gender === 'female' ? 'woman' : 'person';
 
-  if (confidence < 0.5) {
+  if (confidence < 0.42) {
     return {
       faceDetected: false,
       isRealHuman: false,
@@ -325,7 +325,7 @@ export async function analyzeHumanSelfieBase64(
     };
   }
 
-  if (faceBoxRatio < 0.14) {
+  if (faceBoxRatio < 0.11) {
     return {
       faceDetected: true,
       isRealHuman: false,
@@ -341,7 +341,7 @@ export async function analyzeHumanSelfieBase64(
     };
   }
 
-  if (centerX < 0.16 || centerX > 0.84 || centerY < 0.14 || centerY > 0.86) {
+  if (centerX < 0.12 || centerX > 0.88 || centerY < 0.1 || centerY > 0.9) {
     return {
       faceDetected: true,
       isRealHuman: false,
@@ -401,6 +401,23 @@ export async function handleAnalyzeSelfieFrame(
 
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new HttpsError('invalid-argument', 'Frame payload must be an object.');
+  }
+
+  if ((data as { warmup?: unknown }).warmup === true) {
+    void getHumanDetector().catch(() => undefined);
+    return {
+      faceDetected: false,
+      isRealHuman: false,
+      detectedGender: null,
+      genderScore: 0,
+      confidence: 0,
+      realScore: 0,
+      liveScore: 0,
+      faceBoxRatio: 0,
+      detectorEngine: 'human-blazeface-liveness',
+      reasonCode: 'no_face',
+      message: 'Face scanner warming up...',
+    };
   }
 
   const imageBase64 =

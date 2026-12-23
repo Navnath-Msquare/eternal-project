@@ -19,12 +19,41 @@ import {
   loadUserProfileAndPreferences,
   submitSelfieVerification,
   submitSelfieVideoVerification,
+  warmSelfieScannerWorker,
   type ImageAssetInput,
   type SelfieFaceAnalysisResult,
 } from '../src/services/profileService';
+import { safeGoBack } from '../src/utils/navigation';
 
 const SELFIE_CAPTURE_SECONDS = 3;
 const VIDEO_DURATION_SECONDS = 5;
+
+async function readFrameBase64(frame: { base64?: string; uri?: string } | undefined): Promise<string> {
+  if (frame?.base64) {
+    return frame.base64;
+  }
+  if (typeof frame?.uri === 'string' && frame.uri.startsWith('data:image/')) {
+    return frame.uri.split(',')[1] ?? '';
+  }
+  if (typeof frame?.uri === 'string' && typeof FileReader !== 'undefined') {
+    try {
+      const resp = await fetch(frame.uri);
+      const blob = await resp.blob();
+      return await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          resolve(result.includes(',') ? result.split(',')[1] ?? '' : '');
+        };
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
 
 type LiveScanState =
   | 'scanning'
@@ -130,6 +159,7 @@ export default function VerificationScreen() {
 
   useEffect(() => {
     let active = true;
+    warmSelfieScannerWorker();
     async function init() {
       const available = await CameraView.isAvailableAsync().catch(() => true);
       if (active) setCameraAvailable(available);
@@ -202,7 +232,7 @@ export default function VerificationScreen() {
 
       try {
         const frame = await cameraRef.current.takePictureAsync({
-          quality: 0.45,
+          quality: 0.3,
           base64: true,
           imageType: 'jpg',
           shutterSound: false,
@@ -210,15 +240,11 @@ export default function VerificationScreen() {
 
         if (cancelled) return;
 
-        const frameBase64 =
-          frame?.base64 ||
-          (typeof frame?.uri === 'string' && frame.uri.startsWith('data:image/')
-            ? frame.uri.split(',')[1] ?? ''
-            : '');
+        const frameBase64 = await readFrameBase64(frame);
 
         if (!frameBase64) {
           setScanState('scanning');
-          setScanMessage('Hold steady inside the circle...');
+          setScanMessage('Hold your face steady inside the circle...');
         } else {
           const analysis = await analyzeLiveSelfieFrame(frameBase64);
           if (cancelled) return;
@@ -228,15 +254,7 @@ export default function VerificationScreen() {
           if (analysis.isRealHuman) {
             setScanState('selfie_countdown');
             setSelfieSecondsRemaining(SELFIE_CAPTURE_SECONDS);
-            setScanMessage(
-              `Green Circle Locked (${
-                analysis.detectedGender === 'man'
-                  ? 'Man'
-                  : analysis.detectedGender === 'woman'
-                    ? 'Woman'
-                    : 'Real Person'
-              })! Taking camera selfie in ${SELFIE_CAPTURE_SECONDS}s...`
-            );
+            setScanMessage('Face Locked! Taking 3s selfie...');
             setPendingSelfieLock({
               frameBase64,
               frameUri: frame?.uri || `data:image/jpeg;base64,${frameBase64}`,
@@ -250,9 +268,14 @@ export default function VerificationScreen() {
         }
       } catch (err) {
         if (!cancelled) {
-          const msg = err instanceof Error ? err.message : 'Scanning camera...';
+          const rawMsg = err instanceof Error ? err.message : '';
+          const isWarmup = /internal|unavailable|deadline|timeout|network/i.test(rawMsg);
           setScanState('scanning');
-          setScanMessage(msg);
+          setScanMessage(
+            isWarmup
+              ? 'Starting live face scanner... Hold steady.'
+              : rawMsg || 'Hold steady inside the circle...'
+          );
         }
       } finally {
         scanningLockRef.current = false;
@@ -379,7 +402,7 @@ export default function VerificationScreen() {
     }
     const fallbackReadyTimer = setTimeout(() => {
       setCameraReady(true);
-    }, 1200);
+    }, 2200);
     return () => clearTimeout(fallbackReadyTimer);
   }, [cameraMode, cameraReady, pendingVideoCapture]);
 
@@ -545,9 +568,59 @@ export default function VerificationScreen() {
     setStatus('unsubmitted');
     setScanState('scanning');
     setScanningPaused(false);
-    setScanMessage(
-      'Position a real human face inside the circle for a 3-second selfie & 5-second video.'
-    );
+    setScanMessage('Align your face inside the circle.');
+  };
+
+  const handleManualCapture = async () => {
+    if (
+      !cameraRef.current ||
+      !user?.uid ||
+      submitting ||
+      pendingSelfieLock ||
+      pendingVideoCapture ||
+      scanningLockRef.current
+    ) {
+      return;
+    }
+    scanningLockRef.current = true;
+    setError(null);
+    setScanState('scanning');
+    setScanMessage('Checking face...');
+    try {
+      const frame = await cameraRef.current.takePictureAsync({
+        quality: 0.45,
+        base64: true,
+        imageType: 'jpg',
+        shutterSound: false,
+      });
+      const frameBase64 = await readFrameBase64(frame);
+      if (!frameBase64) {
+        setError('Could not read camera image. Please try again.');
+        return;
+      }
+      const analysis = await analyzeLiveSelfieFrame(frameBase64);
+      setFaceAnalysis(analysis);
+      if (!analysis.isRealHuman) {
+        setScanState('rejected_scene');
+        setScanMessage(analysis.message);
+        return;
+      }
+      setScanState('selfie_countdown');
+      setSelfieSecondsRemaining(SELFIE_CAPTURE_SECONDS);
+      setScanMessage('Face Locked! Taking 3s selfie...');
+      setPendingSelfieLock({
+        frameBase64,
+        frameUri: frame?.uri || `data:image/jpeg;base64,${frameBase64}`,
+        analysis,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to capture selfie.';
+      setError(msg);
+      setScanState('rejected_scene');
+      setScanMessage(msg);
+    } finally {
+      scanningLockRef.current = false;
+    }
   };
 
   const circleBorderColor =
@@ -575,93 +648,67 @@ export default function VerificationScreen() {
           : 'bg-[#4A0E17]';
 
   const displayPreviewUri = selectedSelfie?.uri || savedThumbUrl || savedVideoUrl;
+  const showVerifiedPreview =
+    (selectedSelfie || (!isOnboardingFlow && (status === 'approved' || status === 'pending'))) &&
+    (displayPreviewUri || savedVideoUrl);
 
   return (
-    <ScreenContainer fullBleed className="bg-[#FAF4EC]">
-      <View className="flex-row items-center justify-between bg-[#420C14] px-5 pt-3 pb-4">
+    <ScreenContainer fullBleed className="bg-black">
+      <View className="flex-row items-center justify-between bg-[#420C14] px-4 pt-3 pb-3">
         <Pressable
           onPress={() =>
-            isOnboardingFlow ? router.replace('/upload-photos' as Href) : router.back()
+            isOnboardingFlow ? router.replace('/upload-photos' as Href) : safeGoBack(router, '/settings')
           }
           className="h-9 w-9 items-center justify-center rounded-full bg-[#29070C]/70"
         >
           <Ionicons name="arrow-back" size={19} color="#FAF4EC" />
         </Pressable>
-        <Text className="text-lg font-bold text-[#FAF4EC]">
-          {isOnboardingFlow ? '5s Live Video Selfie' : 'Video Selfie Verification'}
-        </Text>
-        <Text className="text-xs font-bold text-[#F3D693]">
+        <View className="flex-row items-center gap-2">
+          <Text className="text-base font-bold text-[#FAF4EC]">Selfie Verification</Text>
+          <View
+            className={[
+              'rounded-full px-2.5 py-0.5',
+              status === 'approved' ? 'bg-emerald-500/25' : 'bg-[#29070C]',
+            ].join(' ')}
+          >
+            <Text
+              testID="verification-status-badge"
+              className={[
+                'text-[10px] font-extrabold uppercase',
+                status === 'approved' ? 'text-emerald-300' : 'text-[#F3D693]',
+              ].join(' ')}
+            >
+              {status === 'approved' ? 'VERIFIED' : status.toUpperCase()}
+            </Text>
+          </View>
+        </View>
+        <Text className="w-9 text-right text-xs font-bold text-[#F3D693]">
           {isOnboardingFlow ? '4/4' : ''}
         </Text>
       </View>
 
       {isOnboardingFlow && (
-        <View className="h-1.5 w-full bg-[#E5D8C9]">
+        <View className="h-1 w-full bg-[#29070C]">
           <View className="h-full w-full bg-[#10B981]" />
         </View>
       )}
 
-      <ScrollView
-        contentContainerStyle={{ padding: 20, gap: 16 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <View className="rounded-3xl border border-[#E5D8C9] bg-white p-5 shadow-xs">
-          <View className="flex-row items-center justify-between">
-            <View>
-              <Text className="text-xs font-bold uppercase tracking-wider text-[#9C8A8C]">
-                5-Second Real Human Video Check
-              </Text>
-              <Text
-                testID="verification-status-badge"
-                className={[
-                  'mt-1 text-xl font-bold',
-                  status === 'approved' ? 'text-emerald-700' : 'text-[#4A0E17]',
-                ].join(' ')}
-              >
-                {status === 'approved' ? 'VERIFIED' : status.toUpperCase()}
-              </Text>
-            </View>
-            {faceAnalysis?.isRealHuman && (
-              <View className="rounded-full bg-emerald-100 px-3 py-1">
-                <Text className="text-xs font-bold text-emerald-800">
-                  {faceAnalysis.detectedGender === 'man'
-                    ? 'Man Detected'
-                    : faceAnalysis.detectedGender === 'woman'
-                      ? 'Woman Detected'
-                      : 'Human Verified'}
-                </Text>
-              </View>
-            )}
-          </View>
-          <Text className="mt-2 text-xs leading-5 text-[#6B585B]">
-            Align your face in the circle. When it turns{' '}
-            <Text className="font-bold text-emerald-700">GREEN</Text>, Eternal takes a{' '}
-            <Text className="font-bold text-[#4A0E17]">3-second camera selfie</Text> followed by a{' '}
-            <Text className="font-bold text-[#4A0E17]">5-second live selfie video</Text> and saves both to your profile &amp; Admin Dashboard. Walls, trees, and chairs are rejected.
-          </Text>
-
-          {status === 'rejected' && rejectionReason && (
-            <View testID="verification-rejection-banner" className="mt-3 rounded-2xl border border-rose-300 bg-rose-50 p-3.5">
-              <Text className="text-xs font-bold text-rose-900">Previous Submission Rejected</Text>
-              <Text className="mt-1 text-xs text-rose-800">{rejectionReason}</Text>
+      {showVerifiedPreview ? (
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, padding: 20, justifyContent: 'center', gap: 16 }}
+          className="bg-[#FAF4EC]"
+        >
+          {error && (
+            <View testID="verification-error" className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5">
+              <Text className="text-xs font-medium text-rose-800">{error}</Text>
             </View>
           )}
-        </View>
+          {success && (
+            <View testID="verification-success" className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5">
+              <Text className="text-xs font-medium text-emerald-800">{success}</Text>
+            </View>
+          )}
 
-        {error && (
-          <View testID="verification-error" className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5">
-            <Text className="text-xs font-medium text-rose-800">{error}</Text>
-          </View>
-        )}
-
-        {success && (
-          <View testID="verification-success" className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5">
-            <Text className="text-xs font-medium text-emerald-800">{success}</Text>
-          </View>
-        )}
-
-        {(selectedSelfie || (!isOnboardingFlow && (status === 'approved' || status === 'pending'))) &&
-        (displayPreviewUri || savedVideoUrl) ? (
           <View className="items-center gap-4 rounded-3xl border border-[#E5D8C9] bg-white p-6">
             <View className="relative h-64 w-64 overflow-hidden rounded-full border-4 border-emerald-500 bg-[#F3E9DE]">
               {displayPreviewUri ? (
@@ -678,17 +725,10 @@ export default function VerificationScreen() {
               )}
               <View className="absolute right-0 bottom-3 left-0 items-center">
                 <View className="flex-row items-center gap-1 rounded-full bg-black/75 px-3 py-1">
-                  <Ionicons name="videocam" size={14} color="#10B981" />
-                  <Text className="text-[11px] font-bold text-white">5s Live Video Saved</Text>
+                  <Ionicons name="checkmark-circle" size={14} color="#10B981" />
+                  <Text className="text-[11px] font-bold text-white">Selfie Verified</Text>
                 </View>
               </View>
-            </View>
-
-            <View className="flex-row items-center gap-1.5 rounded-full bg-emerald-100 px-3.5 py-1.5">
-              <Ionicons name="checkmark-circle" size={18} color="#059669" />
-              <Text className="text-xs font-bold text-emerald-900">
-                5s Video Selfie Saved to Database &amp; Dashboard Profile
-              </Text>
             </View>
 
             <View className="w-full gap-3 pt-1">
@@ -714,134 +754,152 @@ export default function VerificationScreen() {
                   className="items-center rounded-full border border-[#E5D8C9] py-3"
                 >
                   <Text className="text-xs font-semibold text-[#4A0E17]">
-                    Retake 5s Video Selfie
+                    Retake Selfie
                   </Text>
                 </Pressable>
               )}
             </View>
           </View>
-        ) : (
-          <View className="items-center gap-4 rounded-3xl border border-[#E5D8C9] bg-[#1E1113] p-5">
-            {!permission ? (
-              <View className="h-72 items-center justify-center">
-                <ActivityIndicator size="large" color="#D8AC5D" />
-                <Text className="mt-3 text-xs text-[#EBD9BE]">Checking camera permissions...</Text>
+        </ScrollView>
+      ) : (
+        <View className="relative flex-1 bg-black">
+          {!permission ? (
+            <View className="flex-1 items-center justify-center px-6">
+              <ActivityIndicator size="large" color="#D8AC5D" />
+              <Text className="mt-3 text-xs text-[#EBD9BE]">Checking camera permissions...</Text>
+            </View>
+          ) : !permission.granted ? (
+            <View className="flex-1 items-center justify-center gap-4 px-8">
+              <Ionicons name="videocam-outline" size={48} color="#D8AC5D" />
+              <Text className="text-center text-sm font-semibold text-white">
+                Front camera access is required for selfie verification.
+              </Text>
+              <View className="w-full">
+                <PrimaryButton
+                  label="Allow Camera Access"
+                  variant="gold"
+                  onPress={() => void requestPermission()}
+                />
               </View>
-            ) : !permission.granted ? (
-              <View className="items-center gap-4 py-8">
-                <Ionicons name="videocam-outline" size={44} color="#D8AC5D" />
-                <Text className="text-center text-sm font-semibold text-white">
-                  Front camera access is required to record your 5-second verification selfie video.
-                </Text>
-                <View className="w-full">
-                  <PrimaryButton
-                    label="Allow Camera Access"
-                    variant="gold"
-                    onPress={() => void requestPermission()}
-                  />
+            </View>
+          ) : !cameraAvailable ? (
+            <View className="flex-1 items-center justify-center gap-3 px-8">
+              <Ionicons name="videocam-off-outline" size={44} color="#F43F5E" />
+              <Text className="text-center text-sm font-semibold text-white">
+                Camera device not detected on this browser/simulator.
+              </Text>
+              <Text className="text-center text-xs text-[#EBD9BE]/80">
+                Run on a physical phone in Expo Go or enable webcam access in your browser.
+              </Text>
+            </View>
+          ) : (
+            <View className="relative flex-1">
+              <CameraView
+                ref={cameraRef}
+                facing="front"
+                mode={cameraMode}
+                mute
+                mirror
+                animateShutter={false}
+                videoQuality="480p"
+                onCameraReady={() => setCameraReady(true)}
+                style={{ flex: 1, width: '100%' }}
+              />
+
+              {/* Top Error / Rejection Overlay */}
+              {(error || (status === 'rejected' && rejectionReason)) && (
+                <View className="absolute top-3 right-4 left-4 rounded-2xl border border-rose-400/70 bg-rose-950/90 px-3.5 py-2.5">
+                  <Text
+                    testID={error ? 'verification-error' : 'verification-rejection-banner'}
+                    className="text-center text-xs font-medium text-rose-100"
+                  >
+                    {error || rejectionReason}
+                  </Text>
                 </View>
-              </View>
-            ) : !cameraAvailable ? (
-              <View className="items-center gap-3 py-8">
-                <Ionicons name="videocam-off-outline" size={40} color="#F43F5E" />
-                <Text className="text-center text-sm font-semibold text-white">
-                  Camera device not detected on this browser/simulator.
-                </Text>
-                <Text className="text-center text-xs text-[#EBD9BE]/80">
-                  Run on a physical phone in Expo Go or enable webcam access in your browser.
-                </Text>
-              </View>
-            ) : (
-              <>
+              )}
+
+              {/* Center Face Guide Ring */}
+              <View
+                pointerEvents="none"
+                className="absolute inset-0 items-center justify-center pb-14"
+              >
                 <View
-                  style={{ borderColor: circleBorderColor, borderWidth: 6 }}
-                  className="relative h-72 w-72 overflow-hidden rounded-full bg-black"
+                  style={{ borderColor: circleBorderColor, borderWidth: 5 }}
+                  className="h-80 w-72 items-center justify-between rounded-full bg-transparent py-4"
                 >
-                  <CameraView
-                    ref={cameraRef}
-                    facing="front"
-                    mode={cameraMode}
-                    mute
-                    mirror
-                    animateShutter={false}
-                    videoQuality="480p"
-                    onCameraReady={() => setCameraReady(true)}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-
-                  {scanState === 'selfie_countdown' && (
-                    <View className="absolute top-3 right-0 left-0 items-center">
-                      <View className="flex-row items-center gap-1.5 rounded-full bg-emerald-600/90 px-3 py-1">
-                        <Ionicons name="camera" size={14} color="#FFFFFF" />
-                        <Text className="text-xs font-extrabold text-white">
-                          SELFIE • {selfieSecondsRemaining}s
-                        </Text>
-                      </View>
+                  {scanState === 'selfie_countdown' ? (
+                    <View className="flex-row items-center gap-1.5 rounded-full bg-emerald-600/95 px-3.5 py-1">
+                      <Ionicons name="camera" size={14} color="#FFFFFF" />
+                      <Text className="text-xs font-extrabold text-white">
+                        SELFIE • {selfieSecondsRemaining}s
+                      </Text>
                     </View>
+                  ) : scanState === 'recording' ? (
+                    <View className="flex-row items-center gap-1.5 rounded-full bg-red-600/95 px-3.5 py-1">
+                      <View className="h-2.5 w-2.5 rounded-full bg-white" />
+                      <Text className="text-xs font-extrabold text-white">
+                        REC • {secondsRemaining}s
+                      </Text>
+                    </View>
+                  ) : (
+                    <View />
                   )}
 
-                  {scanState === 'recording' && (
-                    <View className="absolute top-3 right-0 left-0 items-center">
-                      <View className="flex-row items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1">
-                        <View className="h-2.5 w-2.5 rounded-full bg-white" />
-                        <Text className="text-xs font-extrabold text-white">
-                          REC • {secondsRemaining}s
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-
-                  {scanState === 'uploading' && (
-                    <View className="absolute inset-0 items-center justify-center bg-black/55">
+                  {scanState === 'uploading' ? (
+                    <View className="items-center rounded-2xl bg-black/75 px-4 py-3">
                       <ActivityIndicator size="large" color="#10B981" />
-                      <Text className="mt-2 text-xs font-bold text-white">Saving 5s Video...</Text>
+                      <Text className="mt-2 text-xs font-bold text-white">
+                        Verifying &amp; Saving...
+                      </Text>
                     </View>
+                  ) : (
+                    <View />
                   )}
+                  <View />
                 </View>
+              </View>
 
-                <View className={`rounded-full px-4 py-2 ${statusPillBg}`}>
-                  <Text testID="verification-live-status" className="text-center text-xs font-bold text-white">
+              {/* Bottom Floating Controls & Live Status */}
+              <View className="absolute right-0 bottom-0 left-0 gap-3 bg-black/55 px-5 pt-3 pb-6">
+                <View className={`self-center rounded-full px-4 py-2 ${statusPillBg}`}>
+                  <Text
+                    testID="verification-live-status"
+                    className="text-center text-xs font-bold text-white"
+                  >
                     {scanMessage}
                   </Text>
                 </View>
 
-                <View className="w-full flex-row items-center justify-between px-2">
-                  <View className="flex-row items-center gap-2">
-                    <View
-                      style={{ backgroundColor: circleBorderColor }}
-                      className="h-3 w-3 rounded-full"
-                    />
-                    <Text className="text-xs font-medium text-[#EBD9BE]">
-                      {scanState === 'recording'
-                        ? `Recording 5s Video (${secondsRemaining}s)...`
-                        : scanState === 'selfie_countdown'
-                          ? `Taking 3s Camera Selfie (${selfieSecondsRemaining}s)...`
-                          : scanState === 'green_locked' || scanState === 'uploading'
-                            ? 'Green Lock: Real Face Confirmed'
-                            : scanState === 'rejected_scene'
-                              ? 'Rejected: Show Real Face (Not Wall/Tree/Chair)'
-                              : 'Scanning Live Camera...'}
-                    </Text>
-                  </View>
+                {scanState !== 'selfie_countdown' &&
+                  scanState !== 'recording' &&
+                  scanState !== 'uploading' && (
+                    <View className="flex-row items-center justify-center gap-3">
+                      <Pressable
+                        testID="verification-manual-capture-button"
+                        onPress={() => void handleManualCapture()}
+                        className="flex-1 flex-row items-center justify-center gap-2 rounded-full bg-[#D8AC5D] py-3.5"
+                      >
+                        <Ionicons name="camera" size={18} color="#1E1113" />
+                        <Text className="text-sm font-extrabold text-[#1E1113]">
+                          Capture &amp; Verify
+                        </Text>
+                      </Pressable>
 
-                  {scanState !== 'selfie_countdown' &&
-                    scanState !== 'recording' &&
-                    scanState !== 'uploading' && (
-                    <Pressable
-                      onPress={() => setScanningPaused((prev) => !prev)}
-                      className="rounded-full border border-white/25 px-3 py-1"
-                    >
-                      <Text className="text-[11px] font-semibold text-white">
-                        {scanningPaused ? 'Resume' : 'Pause'}
-                      </Text>
-                    </Pressable>
+                      <Pressable
+                        onPress={() => setScanningPaused((prev) => !prev)}
+                        className="rounded-full border border-white/35 bg-black/40 px-4 py-3.5"
+                      >
+                        <Text className="text-xs font-semibold text-white">
+                          {scanningPaused ? 'Resume' : 'Pause'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   )}
-                </View>
-              </>
-            )}
-          </View>
-        )}
-      </ScrollView>
+              </View>
+            </View>
+          )}
+        </View>
+      )}
     </ScreenContainer>
   );
 }

@@ -16,6 +16,7 @@ export interface ProfilePhotoItem {
   order: number;
   contentType: string;
   sizeBytes: number;
+  contentHash?: string;
 }
 
 export interface LifestyleDetails {
@@ -100,6 +101,8 @@ export interface ImageAssetInput {
   uri: string;
   mimeType?: string | null;
   fileSize?: number | null;
+  assetId?: string | null;
+  fileName?: string | null;
 }
 
 export function computeClientProfileCompletion(params: {
@@ -278,10 +281,55 @@ export async function saveUserPreferences(
   return { profileCompletion: res.data.profileCompletion };
 }
 
+async function blobToUint8Array(blob: Blob): Promise<Uint8Array | null> {
+  try {
+    if (typeof blob.arrayBuffer === 'function') {
+      const buf = await blob.arrayBuffer();
+      return new Uint8Array(buf);
+    }
+    if (typeof FileReader !== 'undefined') {
+      return await new Promise<Uint8Array | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (reader.result instanceof ArrayBuffer) {
+            resolve(new Uint8Array(reader.result));
+          } else {
+            resolve(null);
+          }
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsArrayBuffer(blob);
+      });
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function computeImageContentHash(blob: Blob): Promise<string | undefined> {
+  const bytes = await blobToUint8Array(blob);
+  if (!bytes || bytes.length === 0) {
+    return undefined;
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const step = bytes.length > 250_000 ? Math.floor(bytes.length / 250_000) : 1;
+  for (let i = 0; i < bytes.length; i += step) {
+    const b = bytes[i];
+    h1 ^= b;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= b ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `fnv_${bytes.length}_${h1.toString(16)}_${h2.toString(16)}`;
+}
+
 export async function uploadProfilePhotoAsset(
   uid: string,
   asset: ImageAssetInput,
-  currentCount: number
+  currentCount: number,
+  existingPhotos: ProfilePhotoItem[] = []
 ): Promise<ProfilePhotoItem> {
   if (currentCount >= MAX_PROFILE_PHOTOS) {
     throw new Error(`You can upload up to ${MAX_PROFILE_PHOTOS} profile photos.`);
@@ -310,6 +358,14 @@ export async function uploadProfilePhotoAsset(
     throw new Error('Image exceeds the 10 MB size limit.');
   }
 
+  const contentHash = await computeImageContentHash(blob);
+  if (
+    contentHash &&
+    existingPhotos.some((p) => p.contentHash && p.contentHash === contentHash)
+  ) {
+    throw new Error('Duplicate photo detected. Please choose a different photo.');
+  }
+
   await uploadBytes(storageRef, blob, { contentType });
   const url = await getDownloadURL(storageRef);
 
@@ -320,6 +376,7 @@ export async function uploadProfilePhotoAsset(
     order: currentCount,
     contentType,
     sizeBytes,
+    ...(contentHash ? { contentHash } : {}),
   };
 }
 
@@ -350,6 +407,8 @@ async function loadExpoLocationModule(): Promise<typeof import('expo-location') 
 
 export async function requestCurrentLocation(): Promise<{
   granted: boolean;
+  canAskAgain?: boolean;
+  servicesDisabled?: boolean;
   city?: string;
   country?: string;
   exactLat?: number;
@@ -361,28 +420,81 @@ export async function requestCurrentLocation(): Promise<{
     if (!Location) {
       return {
         granted: false,
-        message: 'Location module is unavailable in this app build. Enter your city manually below.',
-      };
-    }
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (permission.status !== 'granted') {
-      return {
-        granted: false,
-        message: 'Location permission denied. You can enter your city manually below.',
+        canAskAgain: false,
+        message: 'Location module is unavailable in this build. Search your city above instead.',
       };
     }
 
-    const position = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    });
-    const geocoded = await Location.reverseGeocodeAsync({
-      latitude: position.coords.latitude,
-      longitude: position.coords.longitude,
-    }).catch(() => []);
+    const existingPerm = await Location.getForegroundPermissionsAsync();
+    let finalPerm = existingPerm;
+    if (existingPerm.status !== 'granted') {
+      if (existingPerm.canAskAgain === false) {
+        return {
+          granted: false,
+          canAskAgain: false,
+          message: 'Location is currently not allowed. Open Settings to allow location or search your city.',
+        };
+      }
+      finalPerm = await Location.requestForegroundPermissionsAsync();
+    }
+
+    if (finalPerm.status !== 'granted') {
+      return {
+        granted: false,
+        canAskAgain: finalPerm.canAskAgain,
+        message:
+          finalPerm.canAskAgain === false
+            ? 'Location is blocked in device settings. Tap Open Settings to allow or search your city.'
+            : 'Location access was not allowed. Tap Allow Location or search your city.',
+      };
+    }
+
+    const servicesEnabled =
+      typeof Location.hasServicesEnabledAsync === 'function'
+        ? await Location.hasServicesEnabledAsync().catch(() => true)
+        : true;
+    if (!servicesEnabled) {
+      return {
+        granted: false,
+        canAskAgain: true,
+        servicesDisabled: true,
+        message: 'Device GPS / Location Services are turned off. Turn on Location or search your city.',
+      };
+    }
+
+    const lastKnown =
+      typeof Location.getLastKnownPositionAsync === 'function'
+        ? await Location.getLastKnownPositionAsync().catch(() => null)
+        : null;
+    const livePos = await withTimeout(
+      Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      }).catch(() => null),
+      5500,
+      null
+    );
+    const position = livePos ?? lastKnown;
+    if (!position) {
+      return {
+        granted: false,
+        canAskAgain: true,
+        message: 'Unable to get a GPS fix right now. Try again or enter your city above.',
+      };
+    }
+
+    const geocoded = await withTimeout(
+      Location.reverseGeocodeAsync({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      }).catch(() => []),
+      2000,
+      []
+    );
     const [place] = geocoded;
 
     return {
       granted: true,
+      canAskAgain: true,
       city: place?.city || place?.subregion || place?.region || '',
       country: place?.country || '',
       exactLat: position.coords.latitude,
@@ -391,7 +503,8 @@ export async function requestCurrentLocation(): Promise<{
   } catch {
     return {
       granted: false,
-      message: 'Unable to detect location automatically. Enter your city manually.',
+      canAskAgain: true,
+      message: 'Unable to read location right now. Allow Location or enter your city above.',
     };
   }
 }
@@ -488,6 +601,8 @@ export async function persistSilentLocationToProfile(
 
 export async function syncCurrentLocationToProfile(uid: string): Promise<{
   granted: boolean;
+  canAskAgain?: boolean;
+  servicesDisabled?: boolean;
   city?: string;
   country?: string;
   exactLat?: number;
@@ -499,14 +614,27 @@ export async function syncCurrentLocationToProfile(uid: string): Promise<{
     return loc;
   }
 
-  await persistSilentLocationToProfile(uid, {
-    city: loc.city,
-    country: loc.country,
-    exactLat: loc.exactLat,
-    exactLng: loc.exactLng,
-  });
+  if (uid) {
+    await persistSilentLocationToProfile(uid, {
+      city: loc.city,
+      country: loc.country,
+      exactLat: loc.exactLat,
+      exactLng: loc.exactLng,
+    });
+  }
 
   return loc;
+}
+
+export function warmSelfieScannerWorker(): void {
+  const services = getMobileFirebaseServices();
+  if (!services) return;
+  const callable = httpsCallable<{ warmup: boolean }, SelfieFaceAnalysisResult>(
+    services.functions,
+    'analyzeSelfieFrame',
+    { timeout: 60000 }
+  );
+  void callable({ warmup: true }).catch(() => undefined);
 }
 
 export async function analyzeLiveSelfieFrame(
@@ -519,10 +647,37 @@ export async function analyzeLiveSelfieFrame(
 
   const callable = httpsCallable<{ imageBase64: string }, SelfieFaceAnalysisResult>(
     services.functions,
-    'analyzeSelfieFrame'
+    'analyzeSelfieFrame',
+    { timeout: 45000 }
   );
-  const res = await callable({ imageBase64 });
-  return res.data;
+
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const res = await callable({ imageBase64 });
+      return res.data;
+    } catch (err) {
+      lastErr = err;
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code).toLowerCase()
+          : '';
+      if (
+        attempt === 1 &&
+        (code === 'functions/internal' ||
+          code === 'internal' ||
+          code === 'functions/unavailable' ||
+          code === 'unavailable' ||
+          code === 'functions/deadline-exceeded' ||
+          code === 'deadline-exceeded')
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 function base64ToUint8Array(rawBase64: string): Uint8Array {
@@ -636,7 +791,7 @@ export async function submitSelfieVideoVerification(
       isVerified?: boolean;
       selfieVerification?: SelfieVerificationRecord;
     }
-  >(services.functions, 'submitVerification', { timeout: 30000 });
+  >(services.functions, 'submitVerification', { timeout: 60000 });
 
   const res = await callable({
     storagePath,
@@ -717,7 +872,7 @@ export async function submitSelfieVerification(
       isVerified?: boolean;
       selfieVerification?: SelfieVerificationRecord;
     }
-  >(services.functions, 'submitVerification');
+  >(services.functions, 'submitVerification', { timeout: 60000 });
 
   const res = await callable({
     storagePath,

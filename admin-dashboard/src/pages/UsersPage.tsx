@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   BadgeCheck,
   Ban,
@@ -30,12 +31,16 @@ import {
 
 export function UsersPage() {
   const { user, isConfigured } = useAuth();
+  const [searchParams] = useSearchParams();
   const canModerate = isModeratorOrSuper(user?.role);
   const canDelete = isSuperAdmin(user?.role);
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
   const [statusFilter, setStatusFilter] = useState('all');
   const [genderFilter, setGenderFilter] = useState('all');
+  const [joinedDateFilter, setJoinedDateFilter] = useState(
+    () => searchParams.get('joinedDate') ?? ''
+  );
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
 
@@ -59,6 +64,7 @@ export function UsersPage() {
         query,
         status: statusFilter,
         gender: genderFilter,
+        joinedDate: joinedDateFilter || undefined,
         page: targetPage,
         pageSize: 20,
       });
@@ -75,8 +81,15 @@ export function UsersPage() {
   };
 
   useEffect(() => {
+    const qParam = searchParams.get('q');
+    const dateParam = searchParams.get('joinedDate');
+    if (qParam !== null) setQuery(qParam);
+    if (dateParam !== null) setJoinedDateFilter(dateParam);
+  }, [searchParams]);
+
+  useEffect(() => {
     void loadUsers(1);
-  }, [isConfigured, statusFilter, genderFilter]);
+  }, [isConfigured, statusFilter, genderFilter, joinedDateFilter]);
 
   useEffect(() => {
     let active = true;
@@ -237,7 +250,7 @@ export function UsersPage() {
           <span className="text-xs font-semibold text-slate-500">Total matching: {total}</span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
           <div className="relative md:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -274,6 +287,24 @@ export function UsersPage() {
             <option value="non_binary">Non-binary</option>
             <option value="other">Other</option>
           </select>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="date"
+              value={joinedDateFilter}
+              onChange={(e) => setJoinedDateFilter(e.target.value)}
+              aria-label="Filter by joined date"
+              className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-sm"
+            />
+            {joinedDateFilter && (
+              <button
+                type="button"
+                onClick={() => setJoinedDateFilter('')}
+                className="rounded-lg border border-slate-200 px-2 py-2 text-xs text-slate-600 hover:bg-slate-50"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
         <button
@@ -328,6 +359,11 @@ export function UsersPage() {
                   <p className="truncate text-xs text-slate-500">
                     {member.accountStatus} • {member.profileCompletion}% • {member.subscriptionStatus}
                   </p>
+                  {member.createdAt && (
+                    <p className="truncate text-[11px] text-slate-400">
+                      Joined: {new Date(member.createdAt).toLocaleDateString()}
+                    </p>
+                  )}
                 </div>
                 {member.isVerified && <BadgeCheck className="h-4 w-4 shrink-0 text-blue-600" />}
               </button>
@@ -390,6 +426,11 @@ export function UsersPage() {
                       • Status:{' '}
                       <span className="font-semibold uppercase">{selectedUser.accountStatus}</span>
                     </p>
+                    {selectedUser.createdAt && (
+                      <p className="mt-1 text-xs text-slate-600">
+                        Created Date: {new Date(selectedUser.createdAt).toLocaleString()}
+                      </p>
+                    )}
                     {selectedUser.dobIso && (
                       <p className="mt-1 text-xs text-slate-600">DOB: {selectedUser.dobIso}</p>
                     )}

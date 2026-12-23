@@ -405,9 +405,14 @@ export async function syncVerificationToMongo(input: {
   mediaKind?: string;
   durationSeconds?: number | null;
   storagePath: string;
+  videoStoragePath?: string | null;
   url?: string | null;
   videoUrl?: string | null;
   thumbnailUrl?: string | null;
+  thumbnailStoragePath?: string | null;
+  videoExpiresAt?: string | null;
+  videoExpiresAtMs?: number | null;
+  videoDeletedAt?: string | null;
   contentType: string;
   sizeBytes: number;
   faceDetected?: boolean;

@@ -7,17 +7,45 @@ import {
   syncUserFieldsToMongo,
 } from '../db/mongoRepository';
 import { assertAdminRole } from '../utils/authGuards';
+import {
+  maskExpiredSelfieVideo,
+  triggerExpiredSelfieVideoSweepInBackground,
+} from '../users/verification';
 
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
+
+function toLocalDateKey(ms: number, timezoneOffsetMinutes = 330): string {
+  const shifted = new Date(ms + timezoneOffsetMinutes * 60_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 /**
  * Computes real server-side platform analytics for the Admin Dashboard (Week 8).
  */
 export async function handleGetAdminDashboardAnalytics(
   uid: string | undefined,
-  claims: Record<string, unknown> | undefined
+  claims: Record<string, unknown> | undefined,
+  data?: unknown
 ) {
   await assertAdminRole(uid, claims, ['super_admin', 'moderator', 'support', 'analyst']);
+
+  const payload =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as { date?: unknown; timezoneOffsetMinutes?: unknown })
+      : {};
+  const rawOffset = Number(payload.timezoneOffsetMinutes);
+  const timezoneOffsetMinutes =
+    Number.isFinite(rawOffset) && rawOffset >= -720 && rawOffset <= 840
+      ? Math.round(rawOffset)
+      : 330;
+  const todayDate = toLocalDateKey(Date.now(), timezoneOffsetMinutes);
+  const requestedDate =
+    typeof payload.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.date.trim())
+      ? payload.date.trim()
+      : todayDate;
 
   const [usersSnap, swipesSnap, matchesSnap, messagesSnap, reportsSnap, paymentsSnap] =
     await Promise.all([
@@ -39,6 +67,20 @@ export async function handleGetAdminDashboardAnalytics(
     non_binary: 0,
     other: 0,
   };
+  const dateCountsMap = new Map<string, number>();
+  const selectedDateUsers: Array<{
+    uid: string;
+    userCode: string;
+    displayName: string;
+    fullName: string;
+    gender: string;
+    accountStatus: string;
+    verificationStatus: string;
+    subscriptionStatus: string;
+    city: string;
+    createdAt: string | null;
+    createdAtMs: number;
+  }> = [];
 
   for (const docSnap of usersSnap.docs) {
     const u = docSnap.data();
@@ -50,11 +92,46 @@ export async function handleGetAdminDashboardAnalytics(
     const g = String(u.gender ?? 'other');
     genderBreakdown[g] = (genderBreakdown[g] ?? 0) + 1;
 
-    const createdAtMs = u.createdAt?.toDate?.()?.getTime?.() ?? 0;
+    const createdAtMs =
+      typeof u.createdAt?.toDate === 'function'
+        ? u.createdAt.toDate().getTime()
+        : typeof u.createdAt === 'string'
+          ? Date.parse(u.createdAt) || 0
+          : 0;
     if (createdAtMs >= sevenDaysAgoMs) {
       newUsers += 1;
     }
+
+    if (createdAtMs > 0) {
+      const dateKey = toLocalDateKey(createdAtMs, timezoneOffsetMinutes);
+      dateCountsMap.set(dateKey, (dateCountsMap.get(dateKey) ?? 0) + 1);
+      if (dateKey === requestedDate) {
+        selectedDateUsers.push({
+          uid: docSnap.id,
+          userCode:
+            typeof u.userCode === 'string' && u.userCode ? u.userCode : generateUserCode(docSnap.id),
+          displayName: String(u.displayName ?? u.fullName ?? u.firstName ?? ''),
+          fullName: String(u.fullName ?? u.displayName ?? u.firstName ?? ''),
+          gender: String(u.gender ?? ''),
+          accountStatus: status,
+          verificationStatus: String(u.verificationStatus ?? 'unsubmitted'),
+          subscriptionStatus: String(u.subscriptionStatus ?? 'free'),
+          city: String(u.location?.city ?? ''),
+          createdAt: new Date(createdAtMs).toISOString(),
+          createdAtMs,
+        });
+      }
+    }
   }
+
+  selectedDateUsers.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  if (!dateCountsMap.has(todayDate)) {
+    dateCountsMap.set(todayDate, 0);
+  }
+  const dailyUserCounts = Array.from(dateCountsMap.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, 60)
+    .map(([date, count]) => ({ date, count }));
 
   let verifiedRevenueCents = 0;
   for (const p of paymentsSnap.docs) {
@@ -74,12 +151,19 @@ export async function handleGetAdminDashboardAnalytics(
     pendingReports: reportsSnap.size,
     revenueAvailable: paymentsSnap.size > 0,
     verifiedRevenueCents,
+    todayDate,
+    todayUsers: dateCountsMap.get(todayDate) ?? 0,
+    selectedDate: requestedDate,
+    selectedDateUsersCount: selectedDateUsers.length,
+    selectedDateUsers: selectedDateUsers.map(({ createdAtMs: _ms, ...rest }) => rest),
+    dailyUserCounts,
   };
 }
 
 export const getAdminDashboardAnalytics = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => handleGetAdminDashboardAnalytics(request.auth?.uid, request.auth?.token)
+  async (request) =>
+    handleGetAdminDashboardAnalytics(request.auth?.uid, request.auth?.token, request.data)
 );
 
 /**
@@ -104,6 +188,15 @@ export async function handleAdminSearchUsers(
     typeof payload.status === 'string' ? payload.status.trim() : 'all';
   const genderFilter =
     typeof payload.gender === 'string' ? payload.gender.trim() : 'all';
+  const joinedDateFilter =
+    typeof payload.joinedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.joinedDate.trim())
+      ? payload.joinedDate.trim()
+      : '';
+  const rawOffset = Number(payload.timezoneOffsetMinutes);
+  const timezoneOffsetMinutes =
+    Number.isFinite(rawOffset) && rawOffset >= -720 && rawOffset <= 840
+      ? Math.round(rawOffset)
+      : 330;
   const page = typeof payload.page === 'number' && payload.page >= 1 ? Math.floor(payload.page) : 1;
   const pageSize =
     typeof payload.pageSize === 'number' && payload.pageSize >= 1 && payload.pageSize <= 50
@@ -111,8 +204,9 @@ export async function handleAdminSearchUsers(
       : 20;
 
   const canViewContact = admin.role === 'super_admin' || admin.role === 'support';
+  triggerExpiredSelfieVideoSweepInBackground();
 
-  const snap = await db.collection('users').orderBy('createdAt', 'desc').limit(300).get();
+  const snap = await db.collection('users').orderBy('createdAt', 'desc').limit(500).get();
   const filtered = snap.docs
     .map((docSnap) => {
       const u = docSnap.data();
@@ -149,7 +243,9 @@ export async function handleAdminSearchUsers(
           typeof u.verificationRejectionReason === 'string'
             ? u.verificationRejectionReason
             : null,
-        selfieVerification: u.selfieVerification ?? null,
+        selfieVerification: maskExpiredSelfieVideo(
+          u.selfieVerification as Record<string, unknown> | null | undefined
+        ),
         accountStatus: String(u.accountStatus ?? 'active'),
         subscriptionStatus: String(u.subscriptionStatus ?? 'free'),
         subscriptionExpiresAt: u.subscriptionExpiresAt?.toDate?.()?.toISOString?.() ?? null,
@@ -164,6 +260,10 @@ export async function handleAdminSearchUsers(
     .filter((u) => {
       if (statusFilter !== 'all' && u.accountStatus !== statusFilter) return false;
       if (genderFilter !== 'all' && u.gender !== genderFilter) return false;
+      if (joinedDateFilter) {
+        const ms = u.createdAt ? Date.parse(u.createdAt) : 0;
+        if (!ms || toLocalDateKey(ms, timezoneOffsetMinutes) !== joinedDateFilter) return false;
+      }
       if (!queryText) return true;
       return (
         u.uid.toLowerCase().includes(queryText) ||

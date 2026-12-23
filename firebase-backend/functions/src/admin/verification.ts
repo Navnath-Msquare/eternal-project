@@ -7,6 +7,10 @@ import {
   syncUserFieldsToMongo,
   syncVerificationToMongo,
 } from '../db/mongoRepository';
+import {
+  maskExpiredSelfieVideo,
+  triggerExpiredSelfieVideoSweepInBackground,
+} from '../users/verification';
 
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
 const MODERATION_ROLES = new Set(['super_admin', 'moderator']);
@@ -40,6 +44,7 @@ export async function handleListAdminUserProfiles(
   claims: Record<string, unknown> | undefined
 ) {
   await assertAuthorizedAdminReader(uid, claims);
+  triggerExpiredSelfieVideoSweepInBackground();
 
   const snapshot = await db.collection('users').orderBy('createdAt', 'desc').limit(50).get();
   const users = snapshot.docs.map((docSnap) => {
@@ -71,7 +76,9 @@ export async function handleListAdminUserProfiles(
       isVerified: data.isVerified === true,
       verificationStatus:
         typeof data.verificationStatus === 'string' ? data.verificationStatus : 'unsubmitted',
-      selfieVerification: data.selfieVerification ?? null,
+      selfieVerification: maskExpiredSelfieVideo(
+        data.selfieVerification as Record<string, unknown> | null | undefined
+      ),
       accountStatus: typeof data.accountStatus === 'string' ? data.accountStatus : 'active',
       subscriptionStatus:
         typeof data.subscriptionStatus === 'string' ? data.subscriptionStatus : 'free',
@@ -103,6 +110,7 @@ export async function handleListVerifications(
       'Only moderators and super admins can access verification queues.'
     );
   }
+  triggerExpiredSelfieVideoSweepInBackground();
 
   const statusFilter =
     data && typeof data === 'object' && typeof (data as { status?: unknown }).status === 'string'
@@ -120,7 +128,8 @@ export async function handleListVerifications(
 
   const snapshot = await query.get();
   const verifications = snapshot.docs.map((docSnap) => {
-    const item = docSnap.data();
+    const rawItem = docSnap.data();
+    const item = maskExpiredSelfieVideo(rawItem) ?? rawItem;
     return {
       verificationId: docSnap.id,
       userId: String(item.userId ?? ''),

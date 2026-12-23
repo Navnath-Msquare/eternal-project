@@ -3,6 +3,24 @@ import { httpsCallable } from 'firebase/functions';
 import { getFirebaseServices } from '../config/firebase';
 import type { AdminRole } from '../types/admin';
 
+export interface DailyUserCountItem {
+  date: string;
+  count: number;
+}
+
+export interface DailyUserSummary {
+  uid: string;
+  userCode: string;
+  displayName: string;
+  fullName: string;
+  gender: string;
+  accountStatus: string;
+  verificationStatus: string;
+  subscriptionStatus: string;
+  city: string;
+  createdAt: string | null;
+}
+
 export interface DashboardAnalytics {
   totalUsers: number;
   newUsers: number;
@@ -15,6 +33,12 @@ export interface DashboardAnalytics {
   pendingReports: number;
   revenueAvailable: boolean;
   verifiedRevenueCents: number;
+  todayDate?: string;
+  todayUsers?: number;
+  selectedDate?: string;
+  selectedDateUsersCount?: number;
+  selectedDateUsers?: DailyUserSummary[];
+  dailyUserCounts?: DailyUserCountItem[];
 }
 
 export interface AdminSelfieVerification {
@@ -248,7 +272,17 @@ async function callWithRetry<TReq, TRes>(
   throw lastError;
 }
 
-function emptyDashboardAnalytics(): DashboardAnalytics {
+function toLocalDateKey(ms: number, timezoneOffsetMinutes: number): string {
+  const shifted = new Date(ms + timezoneOffsetMinutes * 60_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function emptyDashboardAnalytics(date?: string): DashboardAnalytics {
+  const offset = -new Date().getTimezoneOffset();
+  const todayDate = toLocalDateKey(Date.now(), offset);
   return {
     totalUsers: 0,
     newUsers: 0,
@@ -266,10 +300,20 @@ function emptyDashboardAnalytics(): DashboardAnalytics {
     pendingReports: 0,
     revenueAvailable: false,
     verifiedRevenueCents: 0,
+    todayDate,
+    todayUsers: 0,
+    selectedDate: date || todayDate,
+    selectedDateUsersCount: 0,
+    selectedDateUsers: [],
+    dailyUserCounts: [{ date: todayDate, count: 0 }],
   };
 }
 
-async function computeDashboardAnalyticsFromFirestore(db: Firestore): Promise<DashboardAnalytics> {
+async function computeDashboardAnalyticsFromFirestore(
+  db: Firestore,
+  selectedDateInput?: string,
+  timezoneOffsetMinutes = -new Date().getTimezoneOffset()
+): Promise<DashboardAnalytics> {
   const [usersSnap, swipesSnap, matchesSnap, messagesSnap, reportsSnap, paymentsSnap] =
     await Promise.all([
       getDocs(collection(db, 'users')),
@@ -280,8 +324,13 @@ async function computeDashboardAnalyticsFromFirestore(db: Firestore): Promise<Da
       getDocs(query(collection(db, 'paymentEvents'), where('verified', '==', true))),
     ]);
 
-  const result = emptyDashboardAnalytics();
+  const result = emptyDashboardAnalytics(selectedDateInput);
   const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const todayDate = toLocalDateKey(Date.now(), timezoneOffsetMinutes);
+  const targetDate =
+    selectedDateInput && /^\d{4}-\d{2}-\d{2}$/.test(selectedDateInput)
+      ? selectedDateInput
+      : todayDate;
 
   result.totalUsers = usersSnap.size;
   result.totalLikes = swipesSnap.size;
@@ -289,6 +338,11 @@ async function computeDashboardAnalyticsFromFirestore(db: Firestore): Promise<Da
   result.totalMessages = messagesSnap.size;
   result.pendingReports = reportsSnap.size;
   result.revenueAvailable = paymentsSnap.size > 0;
+  result.todayDate = todayDate;
+  result.selectedDate = targetDate;
+
+  const dateCounts = new Map<string, number>();
+  const matchedUsers: Array<DailyUserSummary & { createdAtMs: number }> = [];
 
   for (const userDoc of usersSnap.docs) {
     const u = userDoc.data();
@@ -307,7 +361,38 @@ async function computeDashboardAnalyticsFromFirestore(db: Firestore): Promise<Da
     if (createdAtMs >= sevenDaysAgoMs) {
       result.newUsers += 1;
     }
+    if (createdAtMs > 0) {
+      const dateKey = toLocalDateKey(createdAtMs, timezoneOffsetMinutes);
+      dateCounts.set(dateKey, (dateCounts.get(dateKey) ?? 0) + 1);
+      if (dateKey === targetDate) {
+        matchedUsers.push({
+          uid: userDoc.id,
+          userCode: typeof u.userCode === 'string' ? u.userCode : '',
+          displayName: String(u.displayName ?? u.fullName ?? u.firstName ?? ''),
+          fullName: String(u.fullName ?? u.displayName ?? u.firstName ?? ''),
+          gender: String(u.gender ?? ''),
+          accountStatus: status,
+          verificationStatus: String(u.verificationStatus ?? 'unsubmitted'),
+          subscriptionStatus: String(u.subscriptionStatus ?? 'free'),
+          city: String((u.location as { city?: unknown } | undefined)?.city ?? ''),
+          createdAt: new Date(createdAtMs).toISOString(),
+          createdAtMs,
+        });
+      }
+    }
   }
+
+  matchedUsers.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  if (!dateCounts.has(todayDate)) {
+    dateCounts.set(todayDate, 0);
+  }
+  result.todayUsers = dateCounts.get(todayDate) ?? 0;
+  result.selectedDateUsersCount = matchedUsers.length;
+  result.selectedDateUsers = matchedUsers.map(({ createdAtMs: _ms, ...rest }) => rest);
+  result.dailyUserCounts = Array.from(dateCounts.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, 60)
+    .map(([date, count]) => ({ date, count }));
 
   for (const paymentDoc of paymentsSnap.docs) {
     const amt = Number(paymentDoc.data().amountCents ?? 0);
@@ -319,16 +404,26 @@ async function computeDashboardAnalyticsFromFirestore(db: Firestore): Promise<Da
   return result;
 }
 
-export async function fetchDashboardAnalytics(): Promise<DashboardAnalytics> {
+export async function fetchDashboardAnalytics(params?: {
+  date?: string;
+}): Promise<DashboardAnalytics> {
   const { db } = requireServices();
+  const timezoneOffsetMinutes = -new Date().getTimezoneOffset();
+  const reqPayload = {
+    ...(params?.date ? { date: params.date } : {}),
+    timezoneOffsetMinutes,
+  };
   try {
-    return await callWithRetry<undefined, DashboardAnalytics>('getAdminDashboardAnalytics');
+    return await callWithRetry<typeof reqPayload, DashboardAnalytics>(
+      'getAdminDashboardAnalytics',
+      reqPayload
+    );
   } catch (callableError) {
     try {
-      return await computeDashboardAnalyticsFromFirestore(db);
+      return await computeDashboardAnalyticsFromFirestore(db, params?.date, timezoneOffsetMinutes);
     } catch {
       if (isTransientCallableError(callableError)) {
-        return emptyDashboardAnalytics();
+        return emptyDashboardAnalytics(params?.date);
       }
       throw callableError;
     }
@@ -339,21 +434,25 @@ export async function searchAdminUsers(params: {
   query?: string;
   status?: string;
   gender?: string;
+  joinedDate?: string;
   page?: number;
   pageSize?: number;
 }): Promise<{ users: AdminUserRecord[]; total: number; page: number; pageSize: number }> {
+  const timezoneOffsetMinutes = -new Date().getTimezoneOffset();
+  const rpcPayload = { ...params, timezoneOffsetMinutes };
   try {
     return await callWithRetry<
-      typeof params,
+      typeof rpcPayload,
       { users: AdminUserRecord[]; total: number; page: number; pageSize: number }
-    >('adminSearchUsers', params);
+    >('adminSearchUsers', rpcPayload);
   } catch (callableError) {
     const { db } = requireServices();
     try {
-      const snap = await getDocs(query(collection(db, 'users'), limit(300)));
+      const snap = await getDocs(query(collection(db, 'users'), limit(500)));
       const q = (params.query ?? '').trim().toLowerCase();
       const statusFilter = params.status ?? 'all';
       const genderFilter = params.gender ?? 'all';
+      const joinedDateFilter = params.joinedDate?.trim() ?? '';
       const page = params.page && params.page >= 1 ? Math.floor(params.page) : 1;
       const pageSize =
         params.pageSize && params.pageSize >= 1 && params.pageSize <= 50
@@ -411,6 +510,12 @@ export async function searchAdminUsers(params: {
         .filter((u) => {
           if (statusFilter !== 'all' && u.accountStatus !== statusFilter) return false;
           if (genderFilter !== 'all' && u.gender !== genderFilter) return false;
+          if (joinedDateFilter) {
+            const ms = u.createdAt ? Date.parse(u.createdAt) : 0;
+            if (!ms || toLocalDateKey(ms, timezoneOffsetMinutes) !== joinedDateFilter) {
+              return false;
+            }
+          }
           if (!q) return true;
           return (
             u.uid.toLowerCase().includes(q) ||
@@ -615,6 +720,7 @@ export async function fetchAdminAuditLogs(): Promise<AdminAuditLogRecord[]> {
 
 export type DashboardMetricKey =
   | 'total_users'
+  | 'today_users'
   | 'new_users'
   | 'active_users'
   | 'total_likes'
@@ -724,6 +830,7 @@ export async function fetchDashboardMetricDetails(
 
   if (
     metricKey === 'total_users' ||
+    metricKey === 'today_users' ||
     metricKey === 'new_users' ||
     metricKey === 'active_users' ||
     metricKey === 'premium_users' ||
@@ -731,12 +838,20 @@ export async function fetchDashboardMetricDetails(
   ) {
     const allUsers = await fetchUsersForDrilldown(db);
     const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const tzOffset = -new Date().getTimezoneOffset();
+    const todayKey = toLocalDateKey(Date.now(), tzOffset);
 
     let title = 'All Users';
     let subtitle = 'Registered platform members';
     let filtered = allUsers;
 
-    if (metricKey === 'new_users') {
+    if (metricKey === 'today_users') {
+      title = `Today's Users (${todayKey})`;
+      subtitle = 'Members who created accounts today';
+      filtered = allUsers.filter((u) =>
+        u.createdAt ? toLocalDateKey(Date.parse(u.createdAt), tzOffset) === todayKey : false
+      );
+    } else if (metricKey === 'new_users') {
       title = 'New Users (Last 7 Days)';
       subtitle = 'Members who created accounts in the past 7 days';
       filtered = allUsers.filter((u) => (u.createdAt ? Date.parse(u.createdAt) >= sevenDaysAgoMs : false));

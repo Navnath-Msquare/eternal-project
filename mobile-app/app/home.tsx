@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Animated,
   Image,
+  Linking,
   Modal,
   PanResponder,
   Pressable,
@@ -95,17 +96,27 @@ export default function HomeScreen() {
   const hasManualFilterOverrideRef = useRef(false);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [customCityInput, setCustomCityInput] = useState('');
+  const [topLocationSearch, setTopLocationSearch] = useState('');
+  const [locationPromptBanner, setLocationPromptBanner] = useState<{
+    message: string;
+    openSettings: boolean;
+  } | null>(null);
+  const topLocationInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const filtersRef = useRef<DiscoveryFilters>(filters);
+  filtersRef.current = filters;
+  const lastFeedFetchAtRef = useRef(0);
 
   const pan = useRef(new Animated.ValueXY()).current;
 
   const accountStatus = authProfile?.accountStatus ?? 'active';
 
   const loadFeed = useCallback(
-    async (activeFilters: DiscoveryFilters = filters, silent = false) => {
+    async (activeFilters: DiscoveryFilters = filtersRef.current, silent = false) => {
       if (!isConfigured) {
         setLoading(false);
         return;
       }
+      lastFeedFetchAtRef.current = Date.now();
       if (!silent) {
         setLoading(true);
       }
@@ -137,14 +148,28 @@ export default function HomeScreen() {
         if (typeof res.locationActive === 'boolean') setLocationActive(res.locationActive);
         if (!hasManualFilterOverrideRef.current && res.appliedPreferences) {
           const applied = res.appliedPreferences;
-          setFilters((prev) => ({
-            ...prev,
-            interestedIn:
-              applied.interestedIn.length > 0 ? applied.interestedIn : prev.interestedIn,
-            minAge: applied.minAge,
-            maxAge: applied.maxAge,
-            maxDistanceKm: applied.maxDistanceKm,
-          }));
+          setFilters((prev) => {
+            const nextInterestedIn =
+              applied.interestedIn.length > 0 ? applied.interestedIn : prev.interestedIn;
+            const sameInterested =
+              prev.interestedIn.length === nextInterestedIn.length &&
+              prev.interestedIn.every((v, idx) => v === nextInterestedIn[idx]);
+            if (
+              sameInterested &&
+              prev.minAge === applied.minAge &&
+              prev.maxAge === applied.maxAge &&
+              prev.maxDistanceKm === applied.maxDistanceKm
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              interestedIn: nextInterestedIn,
+              minAge: applied.minAge,
+              maxAge: applied.maxAge,
+              maxDistanceKm: applied.maxDistanceKm,
+            };
+          });
           setMinAgeInput(String(applied.minAge));
           setMaxAgeInput(String(applied.maxAge));
           setDistanceInput(String(applied.maxDistanceKm));
@@ -162,7 +187,7 @@ export default function HomeScreen() {
         setLoading(false);
       }
     },
-    [filters, isConfigured, user?.uid]
+    [isConfigured, user?.uid]
   );
 
   useEffect(() => {
@@ -177,7 +202,7 @@ export default function HomeScreen() {
   useEffect(() => {
     let active = true;
     // Fetch discovery immediately without stalling on GPS hardware.
-    void loadFeed(filters, Boolean(cachedFeed));
+    void loadFeed(filtersRef.current, Boolean(cachedFeed));
 
     if (isConfigured) {
       void getSilentCurrentLocationIfPermitted().then((silentLoc) => {
@@ -188,7 +213,7 @@ export default function HomeScreen() {
           silentLoc.exactLng !== undefined
         ) {
           const nextFilters: DiscoveryFilters = {
-            ...filters,
+            ...filtersRef.current,
             originLat: silentLoc.exactLat,
             originLng: silentLoc.exactLng,
           };
@@ -211,18 +236,18 @@ export default function HomeScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isConfigured, loadFeed]);
 
   useFocusEffect(
     useCallback(() => {
-      if (isConfigured) {
-        void loadFeed(filters, true);
+      if (isConfigured && Date.now() - lastFeedFetchAtRef.current > 1000) {
+        void loadFeed(filtersRef.current, true);
       }
-    }, [filters, isConfigured, loadFeed])
+    }, [isConfigured, loadFeed])
   );
 
   const handleEnableNearMe = async () => {
-    if (!user?.uid || locating) return;
+    if (locating) return;
     if (filters.nearMeOnly) {
       const nextFilters: DiscoveryFilters = {
         ...filters,
@@ -233,25 +258,76 @@ export default function HomeScreen() {
       return;
     }
     setLocating(true);
+    setError(null);
+    setLocationPromptBanner(null);
     try {
-      const loc = await syncCurrentLocationToProfile(user.uid);
+      const loc = await syncCurrentLocationToProfile(user?.uid ?? '');
       if (loc.granted && loc.exactLat !== undefined && loc.exactLng !== undefined) {
         if (loc.city) setActiveCity(loc.city);
         setLocationActive(true);
+        setTopLocationSearch('');
+        setCustomCityInput('');
         const nextFilters: DiscoveryFilters = {
           ...filters,
           originLat: loc.exactLat,
           originLng: loc.exactLng,
+          customCity: undefined,
           nearMeOnly: true,
         };
         setFilters(nextFilters);
         await loadFeed(nextFilters);
-      } else if (loc.message) {
-        setError(loc.message);
+      } else if (activeCity) {
+        setTopLocationSearch('');
+        setCustomCityInput('');
+        const nextFilters: DiscoveryFilters = {
+          ...filters,
+          customCity: undefined,
+          nearMeOnly: true,
+        };
+        setFilters(nextFilters);
+        await loadFeed(nextFilters);
+      } else {
+        setLocationPromptBanner({
+          message:
+            loc.message ??
+            'Location permission is not allowed. Allow Location or search your city.',
+          openSettings: loc.canAskAgain === false || loc.servicesDisabled === true,
+        });
       }
+    } catch (err) {
+      setLocationPromptBanner({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to access location. Allow Location or search your city.',
+        openSettings: false,
+      });
     } finally {
       setLocating(false);
     }
+  };
+
+  const handleTopLocationSearch = async () => {
+    const cityQuery = topLocationSearch.trim();
+    setCustomCityInput(cityQuery);
+    const nextFilters: DiscoveryFilters = {
+      ...filters,
+      customCity: cityQuery || undefined,
+      nearMeOnly: cityQuery ? false : filters.nearMeOnly,
+    };
+    setFilters(nextFilters);
+    await loadFeed(nextFilters);
+  };
+
+  const handleClearTopLocationSearch = async () => {
+    setTopLocationSearch('');
+    setCustomCityInput('');
+    const nextFilters: DiscoveryFilters = {
+      ...filters,
+      customCity: undefined,
+    };
+    setFilters(nextFilters);
+    await loadFeed(nextFilters);
   };
 
   const currentCard = cards[0] ?? null;
@@ -434,32 +510,81 @@ export default function HomeScreen() {
 
       <View className="flex-1 justify-between px-5 pt-3">
         {/* Location & Screenshot Shield Pill Strip */}
-        <View className="flex-row items-center justify-between gap-2 pb-2">
-          <Pressable
-            testID="discovery-near-me-button"
-            onPress={handleEnableNearMe}
-            className="flex-row items-center gap-1.5 rounded-full border border-[#E5D8C9] bg-white px-3 py-1.5 shadow-2xs"
-          >
-            <Ionicons name="location" size={13} color="#4A0E17" />
-            <Text className="text-[11px] font-semibold text-[#4A0E17]">
-              {locating
-                ? 'Updating location...'
-                : filters.nearMeOnly
-                  ? `Near Me ON${activeCity ? ` • ${activeCity}` : ''}`
-                  : locationActive
-                    ? `All Distances${activeCity ? ` • ${activeCity}` : ''}`
-                    : 'All Locations • Tap for Near Me'}
-            </Text>
-          </Pressable>
+        <View className="gap-2 pb-2">
+          <View className="flex-row items-center justify-between gap-2">
+            <Pressable
+              testID="discovery-near-me-button"
+              onPress={handleEnableNearMe}
+              className={[
+                'flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-2xs',
+                filters.nearMeOnly
+                  ? 'border-[#4A0E17] bg-[#4A0E17]'
+                  : 'border-[#E5D8C9] bg-white',
+              ].join(' ')}
+            >
+              <Ionicons
+                name="location"
+                size={13}
+                color={filters.nearMeOnly ? '#F3D693' : '#4A0E17'}
+              />
+              <Text
+                className={[
+                  'text-[11px] font-semibold',
+                  filters.nearMeOnly ? 'text-[#FAF4EC]' : 'text-[#4A0E17]',
+                ].join(' ')}
+              >
+                {locating
+                  ? 'Updating location...'
+                  : filters.nearMeOnly
+                    ? `Near Me ON${activeCity ? ` • ${activeCity}` : ''}`
+                    : locationActive
+                      ? `All Distances${activeCity ? ` • ${activeCity}` : ''}`
+                      : 'Near Me'}
+              </Text>
+            </Pressable>
 
-          <View
-            testID="screenshot-protection-badge"
-            className="flex-row items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1"
-          >
-            <Ionicons name="shield-checkmark" size={12} color="#059669" />
-            <Text className="text-[10px] font-bold text-emerald-800">
-              {screenshotProtected ? 'Screenshots Blocked' : 'Privacy Shield'}
-            </Text>
+            <View
+              testID="screenshot-protection-badge"
+              className="flex-row items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1"
+            >
+              <Ionicons name="shield-checkmark" size={12} color="#059669" />
+              <Text className="text-[10px] font-bold text-emerald-800">
+                {screenshotProtected ? 'Screenshots Blocked' : 'Privacy Shield'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Quick Location / City Search Bar */}
+          <View className="flex-row items-center gap-2 rounded-2xl border border-[#E5D8C9] bg-white px-3 py-1.5">
+            <Ionicons name="search-outline" size={15} color="#6B585B" />
+            <TextInput
+              ref={topLocationInputRef}
+              testID="top-location-search-input"
+              value={topLocationSearch}
+              onChangeText={setTopLocationSearch}
+              onSubmitEditing={() => void handleTopLocationSearch()}
+              returnKeyType="search"
+              placeholder="Search city / location (e.g. Pune, Mumbai)..."
+              placeholderTextColor="#9C8A8C"
+              className="flex-1 py-1 text-xs text-[#1E1113]"
+            />
+            {(topLocationSearch.length > 0 || Boolean(filters.customCity)) && (
+              <Pressable
+                testID="top-location-clear-button"
+                onPress={() => void handleClearTopLocationSearch()}
+                className="rounded-full p-1"
+                accessibilityLabel="Clear location filter"
+              >
+                <Ionicons name="close-circle" size={16} color="#9C8A8C" />
+              </Pressable>
+            )}
+            <Pressable
+              testID="top-location-search-button"
+              onPress={() => void handleTopLocationSearch()}
+              className="rounded-xl bg-[#4A0E17] px-3 py-1.5"
+            >
+              <Text className="text-[11px] font-bold text-[#F3D693]">Search</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -472,6 +597,44 @@ export default function HomeScreen() {
             <Pressable onPress={() => router.push('/premium')} className="ml-2 rounded-full bg-[#4A0E17] px-3 py-1">
               <Text className="text-xs font-bold text-[#F3D693]">Upgrade</Text>
             </Pressable>
+          </View>
+        )}
+
+        {locationPromptBanner && (
+          <View
+            testID="location-permission-banner"
+            className="mb-2 gap-2 rounded-2xl border border-[#D8AC5D] bg-[#FFF8EB] p-3"
+          >
+            <Text className="text-xs font-medium text-[#4A0E17]">
+              {locationPromptBanner.message}
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Pressable
+                onPress={() => {
+                  if (locationPromptBanner.openSettings) {
+                    void Linking.openSettings().catch(() => undefined);
+                  } else {
+                    void handleEnableNearMe();
+                  }
+                }}
+                className="rounded-full bg-[#4A0E17] px-3.5 py-1.5"
+              >
+                <Text className="text-xs font-bold text-[#F3D693]">
+                  {locationPromptBanner.openSettings ? 'Allow in Settings' : 'Allow Location'}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setLocationPromptBanner(null);
+                  topLocationInputRef.current?.focus();
+                }}
+                className="rounded-full border border-[#D8AC5D] bg-white px-3.5 py-1.5"
+              >
+                <Text className="text-xs font-semibold text-[#4A0E17]">
+                  Don&apos;t Allow • Use City
+                </Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -809,6 +972,7 @@ export default function HomeScreen() {
                   customCity: customCityInput.trim() || undefined,
                 };
                 hasManualFilterOverrideRef.current = true;
+                setTopLocationSearch(customCityInput.trim());
                 setFilters(nextFilters);
                 setFiltersOpen(false);
                 if (nextFilters.interestedIn.length > 0) {

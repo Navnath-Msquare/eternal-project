@@ -1,4 +1,5 @@
 import { onCall, onRequest, type CallableFunction, type CallableRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { createModuleDescriptor } from './types/module';
 
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
@@ -48,6 +49,10 @@ export const submitVerification = lazyCall(() => import('./users/verification'),
 export const syncUserLocation = lazyCall(() => import('./users/profile'), 'syncUserLocation');
 export const requestAccountDeletion = lazyCall(() => import('./users/accountDeletion'), 'requestAccountDeletion');
 export const adminDeleteUser = lazyCall(() => import('./users/accountDeletion'), 'adminDeleteUser');
+export const cleanupExpiredSelfieVideos = onSchedule('every 60 minutes', async () => {
+  const { purgeExpiredSelfieVideos } = await import('./users/verification');
+  await purgeExpiredSelfieVideos();
+});
 
 // Swipes & Discovery module
 export const getDiscoveryFeed = lazyCall(() => import('./swipes/discovery'), 'getDiscoveryFeed');

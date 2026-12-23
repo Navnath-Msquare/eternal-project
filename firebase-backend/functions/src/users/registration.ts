@@ -3,6 +3,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { db } from '../config/firebaseAdmin';
 import { generateUserCode } from '../db/mongoRepository';
 import { validateRegistrationPayload } from './validation';
+import { triggerExpiredSelfieVideoSweepInBackground } from './verification';
 export { DEV_HARDCODED_OTP, handleVerifyDevPhoneOtp, verifyDevPhoneOtp } from './devOtp';
 
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
@@ -155,6 +156,7 @@ export async function handleGetRegistrationStatus(uid: string | undefined) {
   if (!uid) {
     throw new HttpsError('unauthenticated', 'Authentication is required.');
   }
+  triggerExpiredSelfieVideoSweepInBackground();
 
   const prefDocRef = db.collection('userPreferences').doc(uid);
   const [snapshot, prefSnapshot] = await Promise.all([

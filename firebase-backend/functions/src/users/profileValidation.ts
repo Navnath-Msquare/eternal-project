@@ -45,6 +45,7 @@ export interface ProfilePhotoRecord {
   order: number;
   contentType: string;
   sizeBytes: number;
+  contentHash?: string;
 }
 
 export interface ProfileUpdateInput {
@@ -286,6 +287,9 @@ export function validatePhotosPayload(uid: string, rawPhotos: unknown): ProfileP
   }
 
   const expectedPrefix = `users/${uid}/photos/`;
+  const seenStoragePaths = new Set<string>();
+  const seenUrls = new Set<string>();
+  const seenContentHashes = new Set<string>();
 
   return rawPhotos.map((item, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -297,6 +301,7 @@ export function validatePhotosPayload(uid: string, rawPhotos: unknown): ProfileP
     const storagePath = typeof photo.storagePath === 'string' ? photo.storagePath.trim() : '';
     const contentType = typeof photo.contentType === 'string' ? photo.contentType.trim().toLowerCase() : '';
     const sizeBytes = Number(photo.sizeBytes);
+    const contentHash = typeof photo.contentHash === 'string' ? photo.contentHash.trim() : '';
 
     if (!id || !url || !storagePath.startsWith(expectedPrefix)) {
       throw new HttpsError('invalid-argument', 'Invalid profile photo reference or storage path.');
@@ -313,6 +318,21 @@ export function validatePhotosPayload(uid: string, rawPhotos: unknown): ProfileP
         'Photo size must be greater than 0 and under 10 MB.'
       );
     }
+    if (
+      seenStoragePaths.has(storagePath) ||
+      seenUrls.has(url) ||
+      (contentHash && seenContentHashes.has(contentHash))
+    ) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Duplicate profile photos are not allowed. Please upload 6 unique photos.'
+      );
+    }
+    seenStoragePaths.add(storagePath);
+    seenUrls.add(url);
+    if (contentHash) {
+      seenContentHashes.add(contentHash);
+    }
 
     return {
       id,
@@ -321,6 +341,7 @@ export function validatePhotosPayload(uid: string, rawPhotos: unknown): ProfileP
       order: index,
       contentType,
       sizeBytes,
+      ...(contentHash ? { contentHash } : {}),
     };
   });
 }

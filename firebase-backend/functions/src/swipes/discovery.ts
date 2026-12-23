@@ -112,7 +112,7 @@ export async function handleGetDiscoveryFeed(
       ? payload.lifestyleFilter.trim().toLowerCase()
       : '';
   const customCity =
-    hasPaidFilterTier && typeof payload.customCity === 'string'
+    typeof payload.customCity === 'string'
       ? payload.customCity.trim().toLowerCase()
       : '';
   const customCenterLat =
@@ -182,15 +182,27 @@ export async function handleGetDiscoveryFeed(
   const myLoc = myLocSnap.exists ? myLocSnap.data() : undefined;
   const userLocationObj =
     userCtx.data.location && typeof userCtx.data.location === 'object'
-      ? (userCtx.data.location as { city?: unknown })
+      ? (userCtx.data.location as { city?: unknown; lat?: unknown; lng?: unknown })
       : undefined;
   const myCity = String(myLoc?.city ?? userLocationObj?.city ?? '')
     .trim()
     .toLowerCase();
   const originLat =
-    customCenterLat ?? deviceOriginLat ?? (typeof myLoc?.lat === 'number' ? myLoc.lat : null);
+    customCenterLat ??
+    deviceOriginLat ??
+    (typeof myLoc?.lat === 'number'
+      ? myLoc.lat
+      : typeof userLocationObj?.lat === 'number'
+        ? userLocationObj.lat
+        : null);
   const originLng =
-    customCenterLng ?? deviceOriginLng ?? (typeof myLoc?.lng === 'number' ? myLoc.lng : null);
+    customCenterLng ??
+    deviceOriginLng ??
+    (typeof myLoc?.lng === 'number'
+      ? myLoc.lng
+      : typeof userLocationObj?.lng === 'number'
+        ? userLocationObj.lng
+        : null);
 
   const candidatesSnap = await db
     .collection('users')
@@ -277,9 +289,6 @@ export async function handleGetDiscoveryFeed(
     }
 
     const candCityLower = String(candidate.location?.city ?? '').trim().toLowerCase();
-    if (customCity && candCityLower !== customCity) {
-      continue;
-    }
 
     const candidateInterests = Array.isArray(candidate.interests)
       ? (candidate.interests as string[])
@@ -301,9 +310,12 @@ export async function handleGetDiscoveryFeed(
     });
   }
 
-  // Fetch location coordinates for all passing candidates in parallel rather than sequentially.
+  // Fetch location coordinates/cities for passing candidates when needed for distance or city filtering.
   const locationByUid = new Map<string, Record<string, unknown> | undefined>();
-  if (originLat !== null && originLng !== null && filteredCandidates.length > 0) {
+  if (
+    ((originLat !== null && originLng !== null) || customCity.length > 0 || nearMeOnly) &&
+    filteredCandidates.length > 0
+  ) {
     const locSnaps = await Promise.all(
       filteredCandidates.map((item) => db.collection('userLocations').doc(item.uid).get())
     );
@@ -322,18 +334,46 @@ export async function handleGetDiscoveryFeed(
     gender,
     candidateInterests,
   } of filteredCandidates) {
+    const candLoc = locationByUid.get(candidateUid);
+    const candLocCityLower = String(candLoc?.city ?? '').trim().toLowerCase();
+    const resolvedCityLower = candCityLower || candLocCityLower;
+
+    if (customCity) {
+      const matchesCity =
+        candCityLower.includes(customCity) || candLocCityLower.includes(customCity);
+      if (!matchesCity) {
+        continue;
+      }
+    }
+
+    const candidateLoc =
+      candidate.location && typeof candidate.location === 'object'
+        ? (candidate.location as { city?: unknown; country?: unknown; lat?: unknown; lng?: unknown })
+        : undefined;
+    const candLat =
+      typeof candLoc?.lat === 'number'
+        ? candLoc.lat
+        : typeof candidateLoc?.lat === 'number'
+          ? candidateLoc.lat
+          : null;
+    const candLng =
+      typeof candLoc?.lng === 'number'
+        ? candLoc.lng
+        : typeof candidateLoc?.lng === 'number'
+          ? candidateLoc.lng
+          : null;
+
     let distanceKm: number | null = null;
     if (originLat !== null && originLng !== null) {
-      const candLoc = locationByUid.get(candidateUid);
-      if (candLoc && typeof candLoc.lat === 'number' && typeof candLoc.lng === 'number') {
-        distanceKm = calculateDistanceKm(originLat, originLng, candLoc.lat, candLoc.lng);
+      if (candLat !== null && candLng !== null) {
+        distanceKm = calculateDistanceKm(originLat, originLng, candLat, candLng);
         if (!customCity && distanceKm > maxDistanceKm) {
           continue;
         }
-      } else if (!customCity && nearMeOnly && (!myCity || candCityLower !== myCity)) {
+      } else if (!customCity && nearMeOnly && (!myCity || resolvedCityLower !== myCity)) {
         continue;
       }
-    } else if (!customCity && nearMeOnly && myCity && candCityLower !== myCity) {
+    } else if (!customCity && nearMeOnly && myCity && resolvedCityLower !== myCity) {
       continue;
     }
 
@@ -345,11 +385,6 @@ export async function handleGetDiscoveryFeed(
         url: String(p.url),
         order: typeof p.order === 'number' ? p.order : idx,
       }));
-
-    const candidateLoc =
-      candidate.location && typeof candidate.location === 'object'
-        ? (candidate.location as { city?: unknown; country?: unknown })
-        : undefined;
 
     cards.push({
       uid: candidateUid,
@@ -366,8 +401,8 @@ export async function handleGetDiscoveryFeed(
         candidate.lifestyle && typeof candidate.lifestyle === 'object'
           ? (candidate.lifestyle as Record<string, unknown>)
           : {},
-      city: String(candidateLoc?.city ?? ''),
-      country: String(candidateLoc?.country ?? ''),
+      city: String(candidateLoc?.city ?? candLoc?.city ?? ''),
+      country: String(candidateLoc?.country ?? candLoc?.country ?? ''),
       distanceKm,
       photos: safePhotos,
       isVerified: candidate.isVerified === true,

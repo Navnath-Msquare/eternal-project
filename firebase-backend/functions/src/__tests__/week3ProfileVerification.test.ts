@@ -51,7 +51,11 @@ import {
   validateProfileUpdatePayload,
 } from '../users/profileValidation';
 import { analyzeHumanSelfieBase64 } from '../users/faceVerification';
-import { handleSubmitVerification } from '../users/verification';
+import {
+  handleSubmitVerification,
+  purgeExpiredSelfieVideos,
+  SELFIE_VIDEO_TTL_MS,
+} from '../users/verification';
 
 describe('Week 3 Backend – Profile, Preferences, Photos & Verification', () => {
   beforeEach(() => {
@@ -364,5 +368,113 @@ describe('Week 3 Backend – Profile, Preferences, Photos & Verification', () =>
     expect(autoVerified.status).toBe('approved');
     expect(autoVerified.isVerified).toBe(true);
     expect(autoVerified.selfieVerification.status).toBe('approved');
+    expect(autoVerified.selfieVerification.videoExpiresAtMs).toBeGreaterThan(Date.now());
+  });
+
+  it('rejects duplicate photos in validatePhotosPayload and removes expired 5s selfie videos after 24h while keeping selfie photo permanently', async () => {
+    expect(() =>
+      validatePhotosPayload('uid-1', [
+        {
+          id: 'p1',
+          url: 'https://example.com/p1.jpg',
+          storagePath: 'users/uid-1/photos/p1.jpg',
+          contentType: 'image/jpeg',
+          sizeBytes: 120000,
+          contentHash: 'fnv_120000_abcd_1234',
+        },
+        {
+          id: 'p2',
+          url: 'https://example.com/p2.jpg',
+          storagePath: 'users/uid-1/photos/p2.jpg',
+          contentType: 'image/jpeg',
+          sizeBytes: 120000,
+          contentHash: 'fnv_120000_abcd_1234',
+        },
+      ])
+    ).toThrow(/Duplicate profile photos/i);
+
+    const mockFileDelete = vi.fn().mockResolvedValue(undefined);
+    const expiredMs = Date.now() - SELFIE_VIDEO_TTL_MS - 1000;
+    const baseCollection = mockCollection.getMockImplementation()!;
+    mockCollection.mockImplementation((name: string) => {
+      if (name === 'verifications') {
+        return {
+          doc: (id = 'ver-exp-1') => ({ id, path: `verifications/${id}` }),
+          where: () => ({
+            limit: () => ({
+              get: async () => ({
+                empty: false,
+                docs: [
+                  {
+                    id: 'ver-exp-1',
+                    data: () => ({
+                      verificationId: 'ver-exp-1',
+                      userId: 'uid-1',
+                      type: 'selfie_video',
+                      mediaKind: 'video',
+                      storagePath: 'verifications/uid-1/selfie_video_old.mp4',
+                      videoStoragePath: 'verifications/uid-1/selfie_video_old.mp4',
+                      url: 'https://example.com/selfie_video_old.mp4',
+                      videoUrl: 'https://example.com/selfie_video_old.mp4',
+                      thumbnailUrl: 'https://example.com/selfie_thumb_perm.jpg',
+                      thumbnailStoragePath: 'verifications/uid-1/selfie_thumb_perm.jpg',
+                      videoExpiresAtMs: expiredMs,
+                      videoDeletedAt: null,
+                      status: 'approved',
+                    }),
+                  },
+                ],
+              }),
+            }),
+          }),
+        };
+      }
+      return baseCollection(name);
+    });
+
+    mockUserDocGet.mockResolvedValueOnce({
+      exists: true,
+      data: () => ({
+        uid: 'uid-1',
+        selfieVerification: {
+          verificationId: 'ver-exp-1',
+          videoUrl: 'https://example.com/selfie_video_old.mp4',
+          thumbnailUrl: 'https://example.com/selfie_thumb_perm.jpg',
+          thumbnailStoragePath: 'verifications/uid-1/selfie_thumb_perm.jpg',
+          mediaKind: 'video',
+        },
+      }),
+    });
+
+    const storageMod = await import('../config/firebaseAdmin');
+    const origBucket = storageMod.storage.bucket;
+    storageMod.storage.bucket = (() => ({
+      file: () => ({ delete: mockFileDelete }),
+    })) as unknown as typeof origBucket;
+
+    const cleaned = await purgeExpiredSelfieVideos(Date.now());
+    storageMod.storage.bucket = origBucket;
+
+    expect(cleaned).toBe(1);
+    expect(mockFileDelete).toHaveBeenCalledTimes(1);
+    expect(mockBatchUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ver-exp-1' }),
+      expect.objectContaining({
+        videoUrl: null,
+        mediaKind: 'image',
+        url: 'https://example.com/selfie_thumb_perm.jpg',
+      })
+    );
+    expect(mockBatchUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'uid-1' }),
+      expect.objectContaining({
+        selfieVerification: expect.objectContaining({
+          videoUrl: null,
+          mediaKind: 'image',
+          url: 'https://example.com/selfie_thumb_perm.jpg',
+          thumbnailUrl: 'https://example.com/selfie_thumb_perm.jpg',
+        }),
+      })
+    );
   });
 });

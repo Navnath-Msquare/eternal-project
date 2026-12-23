@@ -13,6 +13,7 @@ import {
   type UserSubscriptionStatusInfo,
 } from '../src/services/subscriptionService';
 import { colors } from '../src/theme';
+import { safeGoBack } from '../src/utils/navigation';
 
 export default function PremiumScreen() {
   const router = useRouter();
@@ -79,7 +80,7 @@ export default function PremiumScreen() {
     <ScreenContainer fullBleed className="bg-[#FAF4EC]">
       <View className="flex-row items-center justify-between bg-[#420C14] px-5 pt-3 pb-4">
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => safeGoBack(router, '/profile')}
           className="h-9 w-9 items-center justify-center rounded-full bg-[#29070C]/70"
         >
           <Ionicons name="arrow-back" size={19} color="#FAF4EC" />

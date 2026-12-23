@@ -723,12 +723,24 @@ describe('Weeks 4–11 Backend Core Rules, RBAC, Safety & Billing', () => {
     });
     expect(nearFeed.profiles.map((p) => p.uid)).toEqual(['u_pune_near']);
 
-    // Paid customCity search finds Mumbai even from Pune with small maxDistanceKm
+    // customCity search finds Mumbai even from Pune with small maxDistanceKm
     const mumbaiFeed = await handleGetDiscoveryFeed('u1', {
       customCity: 'Mumbai',
       maxDistanceKm: 25,
     });
     expect(mumbaiFeed.profiles.map((p) => p.uid)).toEqual(['u_mumbai']);
+
+    // Free users can also search by city/location (case-insensitive / partial match)
+    mockDocMap.set('users/u1', {
+      uid: 'u1',
+      phoneNumber: '+919800000001',
+      accountStatus: 'active',
+      subscriptionStatus: 'free',
+    });
+    const freeCityFeed = await handleGetDiscoveryFeed('u1', {
+      customCity: 'pun',
+    });
+    expect(freeCityFeed.profiles.map((p) => p.uid)).toEqual(['u_pune_near', 'u_pune_far']);
   });
 
   it('applies saved userPreferences (gender, age range, distance) in discovery when no manual overrides are sent', async () => {
@@ -892,5 +904,70 @@ describe('Weeks 4–11 Backend Core Rules, RBAC, Safety & Billing', () => {
     expect(delRes).toEqual({ deleted: true, uid: 'u-mod-target' });
     expect(mockAuthDeleteUser).toHaveBeenCalledWith('u-mod-target');
     expect(mockStorageDeleteFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it('aggregates daily user counts by date and returns users for past selected dates', async () => {
+    mockDocMap.set('adminUsers/super-1', { uid: 'super-1', role: 'super_admin', isActive: true });
+    const baseCollection = mockCollection.getMockImplementation()!;
+    const dec20 = new Date('2026-12-20T10:15:00.000Z');
+    const dec21 = new Date('2026-12-21T11:30:00.000Z');
+
+    mockCollection.mockImplementation((name: string) => {
+      if (name === 'users') {
+        return {
+          ...baseCollection(name),
+          get: async () => ({
+            size: 3,
+            docs: [
+              {
+                id: 'u_dec20_a',
+                data: () => ({
+                  displayName: 'Aditi',
+                  gender: 'woman',
+                  accountStatus: 'active',
+                  subscriptionStatus: 'free',
+                  createdAt: { toDate: () => dec20 },
+                }),
+              },
+              {
+                id: 'u_dec20_b',
+                data: () => ({
+                  displayName: 'Rohan',
+                  gender: 'man',
+                  accountStatus: 'active',
+                  subscriptionStatus: 'gold',
+                  createdAt: { toDate: () => dec20 },
+                }),
+              },
+              {
+                id: 'u_dec21_a',
+                data: () => ({
+                  displayName: 'Meera',
+                  gender: 'woman',
+                  accountStatus: 'active',
+                  subscriptionStatus: 'free',
+                  createdAt: { toDate: () => dec21 },
+                }),
+              },
+            ],
+          }),
+        };
+      }
+      return baseCollection(name);
+    });
+
+    const analytics = await handleGetAdminDashboardAnalytics('super-1', { admin: true }, {
+      date: '2026-12-20',
+      timezoneOffsetMinutes: 330,
+    });
+    expect(analytics.selectedDate).toBe('2026-12-20');
+    expect(analytics.selectedDateUsersCount).toBe(2);
+    expect(analytics.selectedDateUsers.map((u) => u.uid)).toEqual(['u_dec20_a', 'u_dec20_b']);
+    expect(analytics.dailyUserCounts).toEqual(
+      expect.arrayContaining([
+        { date: '2026-12-20', count: 2 },
+        { date: '2026-12-21', count: 1 },
+      ])
+    );
   });
 });
