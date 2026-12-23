@@ -1,0 +1,47 @@
+{
+  "cli": {
+    "version": ">= 14.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_API_BASE_URL": "https://eternal-dating-backend-hptt.onrender.com",
+        "EXPO_PUBLIC_USE_FIREBASE_EMULATOR": "false",
+        "EXPO_PUBLIC_ALLOW_TEST_OTP": "true",
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyATlWkzWaSjuorSJpeF3sP3HqOWQo8_ytQ",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "eternal-5b33a.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "eternal-5b33a",
+        "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "eternal-5b33a.firebasestorage.app",
+        "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "976165351318",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:976165351318:web:2946adc16035f15cca37b7"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_API_BASE_URL": "https://eternal-dating-backend-hptt.onrender.com",
+        "EXPO_PUBLIC_USE_FIREBASE_EMULATOR": "false",
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyATlWkzWaSjuorSJpeF3sP3HqOWQo8_ytQ",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "eternal-5b33a.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "eternal-5b33a",
+        "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "eternal-5b33a.firebasestorage.app",
+        "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "976165351318",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:976165351318:web:2946adc16035f15cca37b7"
+      }
+    }
+  }
+}

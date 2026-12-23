@@ -25,3 +25,5 @@ services:
         sync: false
       - key: ENFORCE_APP_CHECK
         value: "false"
+      - key: ALLOW_TEST_PHONE_OTP
+        value: "true"

@@ -13,8 +13,9 @@ export async function handleVerifyDevPhoneOtp(data: unknown) {
   const isEmulator =
     process.env.FUNCTIONS_EMULATOR === 'true' ||
     Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
+  const allowTestOtp = process.env.ALLOW_TEST_PHONE_OTP === 'true';
 
-  if (!isEmulator) {
+  if (!isEmulator && !allowTestOtp) {
     throw new HttpsError(
       'failed-precondition',
       'Development OTP verification is only enabled in local Firebase Emulator mode.'

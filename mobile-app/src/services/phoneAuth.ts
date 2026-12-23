@@ -256,6 +256,13 @@ export function mapPhoneAuthError(error: unknown): string {
   return 'Unable to complete authentication. Please try again.';
 }
 
+export function isTestPhoneOtpEnabled(): boolean {
+  return (
+    isMobileUsingEmulator() ||
+    process.env.EXPO_PUBLIC_ALLOW_TEST_OTP?.trim().toLowerCase() === 'true'
+  );
+}
+
 export function createPhoneApplicationVerifier(
   containerId = 'recaptcha-container'
 ): ApplicationVerifier | undefined {
@@ -268,8 +275,8 @@ export function createPhoneApplicationVerifier(
     return new RecaptchaVerifier(services.auth, containerId, { size: 'invisible' });
   }
 
-  // Firebase Auth Emulator accepts a local ApplicationVerifier on React Native without DOM reCAPTCHA.
-  if (isMobileUsingEmulator()) {
+  // Firebase Auth Emulator & free test APK mode accept a local ApplicationVerifier without DOM reCAPTCHA.
+  if (isTestPhoneOtpEnabled()) {
     return {
       type: 'recaptcha',
       verify: async () => 'local-firebase-emulator-verifier-token',
@@ -383,11 +390,11 @@ async function callDevOtpEndpoint(
 }
 
 export function warmDevOtpWorker(): void {
-  if (devWorkerWarmed || !isMobileUsingEmulator() || !isMobileFirebaseConfigured()) {
+  if (devWorkerWarmed || !isTestPhoneOtpEnabled() || !isMobileFirebaseConfigured()) {
     return;
   }
   devWorkerWarmed = true;
-  void callDevOtpEndpoint({ warmup: true }, 6000).catch(() => {
+  void callDevOtpEndpoint({ warmup: true }, 25000).catch(() => {
     devWorkerWarmed = false;
   });
 }
@@ -435,13 +442,13 @@ export async function requestPhoneOtp(
     throw new Error('Unable to initialize Firebase services.');
   }
 
-  if (isMobileUsingEmulator()) {
+  if (isTestPhoneOtpEnabled()) {
     const fetchToken = async (): Promise<{ data: DevOtpCallableResult }> => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const data = await callDevOtpEndpoint(
             { phoneNumber: e164Phone, otpCode: DEV_HARDCODED_OTP },
-            8000
+            45000
           );
           devWorkerWarmed = true;
           return { data };

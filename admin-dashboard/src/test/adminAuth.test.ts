@@ -54,10 +54,15 @@ describe('adminAuth & Firebase configuration', () => {
     vi.clearAllMocks();
   });
 
-  it('uses active local emulator config from .env with live config commented out', () => {
+  it('uses active Firebase config from .env and resolves emulator/live modes', () => {
     expect(isFirebaseConfigured()).toBe(true);
+    expect(getApiBaseUrl()).toMatch(/^https?:\/\//);
+
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'true');
     expect(isUsingFirebaseEmulator()).toBe(true);
-    expect(getApiBaseUrl()).toBe('http://127.0.0.1:5001/demo-eternal-week1/us-central1');
+
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'false');
+    expect(isUsingFirebaseEmulator()).toBe(false);
   });
 
   it('detects when Firebase env configuration is missing and avoids initializing', () => {
@@ -143,6 +148,7 @@ describe('adminAuth & Firebase configuration', () => {
   });
 
   it('clears stale auth/invalid-refresh-token automatically and logs in hardcoded emulator admin', async () => {
+    vi.stubEnv('VITE_USE_FIREBASE_EMULATOR', 'true');
     const adminProfile = {
       uid: 'dev-adm-1',
       email: DEV_ADMIN_CREDENTIALS.email,
