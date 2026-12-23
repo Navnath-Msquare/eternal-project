@@ -133,7 +133,14 @@ export async function executeServerAccountDeletion(
     logId: auditRef.id,
   });
 
-  // Clean up user profile & verification files in Firebase Storage
+  // Clean up user profile & verification files in MongoDB MediaStore & Firebase Storage
+  try {
+    const { deleteUserMediaFiles } = await import('../media/mediaStore');
+    await deleteUserMediaFiles(targetUid);
+  } catch (err) {
+    console.warn('[AccountDeletion] MediaStore cleanup warning:', err);
+  }
+
   try {
     const bucket = storage.bucket();
     await Promise.all([

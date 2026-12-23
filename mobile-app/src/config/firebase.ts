@@ -179,9 +179,16 @@ export function getMobileFirebaseServices(): MobileFirebaseServices | null {
       }
     }
     const storage = getStorage(app);
-    const functions = getFunctions(app);
     const usingEmulator = isMobileUsingEmulator();
     let functionsBaseUrl = getMobileApiBaseUrl();
+    const useCustomFunctionsDomain =
+      !usingEmulator &&
+      /^https?:\/\//i.test(functionsBaseUrl) &&
+      !functionsBaseUrl.includes('your-live-project-id');
+    const functions = getFunctions(
+      app,
+      useCustomFunctionsDomain ? functionsBaseUrl.replace(/\/+$/, '') : undefined
+    );
 
     if (usingEmulator && !globalCache.__ETERNAL_MOBILE_EMULATORS_CONNECTED__) {
       const lanHost = resolveEmulatorHost('127.0.0.1');

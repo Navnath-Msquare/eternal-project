@@ -232,6 +232,8 @@ export async function handleAdminModeratePhoto(
   });
 
   if (action === 'remove' && typeof targetPhoto.storagePath === 'string') {
+    const { deleteMediaFile } = await import('../media/mediaStore');
+    await deleteMediaFile(targetPhoto.storagePath);
     try {
       await storage.bucket().file(targetPhoto.storagePath).delete({ ignoreNotFound: true });
     } catch (err) {

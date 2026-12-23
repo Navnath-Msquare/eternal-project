@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: eternal-dating-backend
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: firebase-backend/functions
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthCheck
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: APP_ENVIRONMENT
+        value: production
+      - key: MONGODB_ENV
+        value: live
+      - key: MONGODB_LIVE_DB
+        value: eternaldb
+      - key: MONGODB_LIVE_URI
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: ENFORCE_APP_CHECK
+        value: "false"

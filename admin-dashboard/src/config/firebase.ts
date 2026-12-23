@@ -76,8 +76,16 @@ export function getFirebaseServices(): AdminFirebaseServices | null {
     const auth = getAuth(app);
     const db = getFirestore(app);
     const storage = getStorage(app);
-    const functions = getFunctions(app);
     const usingEmulator = isUsingFirebaseEmulator();
+    const apiBaseUrl = getApiBaseUrl();
+    const useCustomFunctionsDomain =
+      !usingEmulator &&
+      /^https?:\/\//i.test(apiBaseUrl) &&
+      !apiBaseUrl.includes('your-live-project-id');
+    const functions = getFunctions(
+      app,
+      useCustomFunctionsDomain ? apiBaseUrl.replace(/\/+$/, '') : undefined
+    );
 
     if (usingEmulator && !emulatorsConnected) {
       const authUrl = import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_URL?.trim() || 'http://127.0.0.1:9099';

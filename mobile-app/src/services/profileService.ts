@@ -349,7 +349,6 @@ export async function uploadProfilePhotoAsset(
   const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
   const photoId = `photo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const storagePath = `users/${uid}/photos/${photoId}.${ext}`;
-  const storageRef = ref(services.storage, storagePath);
 
   const response = await fetch(asset.uri);
   const blob = await response.blob();
@@ -366,8 +365,12 @@ export async function uploadProfilePhotoAsset(
     throw new Error('Duplicate photo detected. Please choose a different photo.');
   }
 
-  await uploadBytes(storageRef, blob, { contentType });
-  const url = await getDownloadURL(storageRef);
+  const url = await uploadMediaAsset({
+    services,
+    storagePath,
+    payload: blob,
+    contentType,
+  });
 
   return {
     id: photoId,
@@ -690,6 +693,78 @@ function base64ToUint8Array(rawBase64: string): Uint8Array {
   return bytes;
 }
 
+async function payloadToBase64(payload: Blob | Uint8Array): Promise<string> {
+  if (payload instanceof Uint8Array) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < payload.length; i += chunkSize) {
+      binary += String.fromCharCode(...payload.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+  if (typeof FileReader !== 'undefined') {
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('Failed to read media file.'));
+      reader.readAsDataURL(payload);
+    });
+  }
+  const ab = await payload.arrayBuffer();
+  return payloadToBase64(new Uint8Array(ab));
+}
+
+async function uploadMediaAsset(params: {
+  services: NonNullable<ReturnType<typeof getMobileFirebaseServices>>;
+  storagePath: string;
+  payload: Blob | Uint8Array;
+  contentType: string;
+}): Promise<string> {
+  const { services, storagePath, payload, contentType } = params;
+  const baseUrl = services.functionsBaseUrl.replace(/\/+$/, '');
+  const useBackendMedia =
+    !services.usingEmulator &&
+    /^https?:\/\//i.test(baseUrl) &&
+    !baseUrl.includes('cloudfunctions.net') &&
+    !baseUrl.includes('your-live-project-id');
+
+  if (!useBackendMedia) {
+    const storageRef = ref(services.storage, storagePath);
+    await uploadBytes(storageRef, payload, { contentType });
+    return getDownloadURL(storageRef);
+  }
+
+  const currentUser = services.auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Authentication required before uploading media.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const dataBase64 = await payloadToBase64(payload);
+  const resp = await fetch(`${baseUrl}/uploadMedia`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      storagePath,
+      contentType,
+      dataBase64,
+    }),
+  });
+  const json = (await resp.json().catch(() => null)) as
+    | { url?: string; error?: string }
+    | null;
+  if (!resp.ok || !json?.url) {
+    throw new Error(json?.error || `Media upload failed (${resp.status}).`);
+  }
+  return json.url;
+}
+
 async function uriOrBase64ToBytes(uri: string, fallbackBase64?: string): Promise<Blob | Uint8Array> {
   try {
     const resp = await fetch(uri);
@@ -742,7 +817,6 @@ export async function submitSelfieVideoVerification(
 
   const fileId = `selfie_video_${Date.now()}`;
   const storagePath = `verifications/${uid}/${fileId}.${ext}`;
-  const storageRef = ref(services.storage, storagePath);
 
   const videoResponse = await fetch(videoUri);
   const videoBlob = await videoResponse.blob();
@@ -751,20 +825,27 @@ export async function submitSelfieVideoVerification(
     throw new Error('Verification video size must be between 1 byte and 30 MB.');
   }
 
-  await uploadBytes(storageRef, videoBlob, { contentType });
-  const videoUrl = await getDownloadURL(storageRef);
+  const videoUrl = await uploadMediaAsset({
+    services,
+    storagePath,
+    payload: videoBlob,
+    contentType,
+  });
 
   let thumbnailUrl: string | null = null;
   let thumbnailStoragePath: string | null = null;
   if (options.thumbnailUri || options.imageBase64) {
     try {
       const thumbPath = `verifications/${uid}/selfie_thumb_${Date.now()}.jpg`;
-      const thumbRef = ref(services.storage, thumbPath);
       const thumbPayload = options.thumbnailUri
         ? await uriOrBase64ToBytes(options.thumbnailUri, options.imageBase64)
         : base64ToUint8Array(options.imageBase64);
-      await uploadBytes(thumbRef, thumbPayload, { contentType: 'image/jpeg' });
-      thumbnailUrl = await getDownloadURL(thumbRef);
+      thumbnailUrl = await uploadMediaAsset({
+        services,
+        storagePath: thumbPath,
+        payload: thumbPayload,
+        contentType: 'image/jpeg',
+      });
       thumbnailStoragePath = thumbPath;
     } catch {
       thumbnailUrl = null;
@@ -844,7 +925,6 @@ export async function submitSelfieVerification(
   const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
   const fileId = `selfie_${Date.now()}`;
   const storagePath = `verifications/${uid}/${fileId}.${ext}`;
-  const storageRef = ref(services.storage, storagePath);
 
   const payload = await uriOrBase64ToBytes(asset.uri, options?.imageBase64);
   const byteSize = payload instanceof Uint8Array ? payload.byteLength : payload.size;
@@ -853,8 +933,12 @@ export async function submitSelfieVerification(
     throw new Error('Verification photo exceeds the 10 MB limit.');
   }
 
-  await uploadBytes(storageRef, payload, { contentType });
-  const url = await getDownloadURL(storageRef);
+  const url = await uploadMediaAsset({
+    services,
+    storagePath,
+    payload,
+    contentType,
+  });
 
   const callable = httpsCallable<
     {

@@ -311,6 +311,8 @@ export async function purgeExpiredSelfieVideos(nowMs = Date.now()): Promise<numb
         : null;
 
     if (videoPath) {
+      const { deleteMediaFile } = await import('../media/mediaStore');
+      await deleteMediaFile(videoPath);
       try {
         await storage.bucket().file(videoPath).delete({ ignoreNotFound: true });
       } catch (err) {

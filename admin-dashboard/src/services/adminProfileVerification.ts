@@ -78,6 +78,15 @@ export async function resolvePrivateVerificationUrl(storagePath: string): Promis
   if (!services) {
     throw new Error('Firebase is not configured.');
   }
+  const baseUrl = services.apiBaseUrl.replace(/\/+$/, '');
+  const useBackendMedia =
+    !services.usingEmulator &&
+    /^https?:\/\//i.test(baseUrl) &&
+    !baseUrl.includes('cloudfunctions.net') &&
+    !baseUrl.includes('your-live-project-id');
+  if (useBackendMedia) {
+    return `${baseUrl}/media?path=${encodeURIComponent(storagePath)}`;
+  }
   return getDownloadURL(ref(services.storage, storagePath));
 }
 

@@ -232,12 +232,14 @@ export async function handleSaveProfilePhotos(uid: string | undefined, data: unk
   });
 
   if (Array.isArray(payload.deletedStoragePaths)) {
+    const { deleteMediaFile } = await import('../media/mediaStore');
     const bucket = storage.bucket();
     const expectedPrefix = `users/${uid}/photos/`;
     await Promise.all(
       payload.deletedStoragePaths
         .filter((p): p is string => typeof p === 'string' && p.startsWith(expectedPrefix))
         .map(async (filePath) => {
+          await deleteMediaFile(filePath);
           try {
             await bucket.file(filePath).delete({ ignoreNotFound: true });
           } catch (err) {
