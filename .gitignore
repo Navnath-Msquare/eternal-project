@@ -4,6 +4,7 @@ node_modules/
 # Build & Runtime Outputs
 dist/
 dist-ssr/
+hosting-dist/
 lib/
 web-build/
 .expo/

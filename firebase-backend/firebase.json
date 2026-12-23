@@ -7,7 +7,10 @@
     "rules": "storage.rules"
   },
   "hosting": {
-    "public": "../admin-dashboard/dist",
+    "public": "hosting-dist",
+    "predeploy": [
+      "node -e \"const fs=require('fs');fs.rmSync('hosting-dist',{recursive:true,force:true});fs.cpSync('../admin-dashboard/dist','hosting-dist',{recursive:true});\""
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",
