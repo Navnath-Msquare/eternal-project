@@ -72,7 +72,7 @@ export default function HomeScreen() {
   const [activeCity, setActiveCity] = useState('');
   const [locationActive, setLocationActive] = useState(false);
   const [locating, setLocating] = useState(false);
-  const screenshotProtected = useScreenshotProtection(true, 'eternal-discover');
+  useScreenshotProtection(true, 'eternal-discover');
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [detailsCard, setDetailsCard] = useState<DiscoveryCard | null>(null);
@@ -542,16 +542,6 @@ export default function HomeScreen() {
                       : 'Near Me'}
               </Text>
             </Pressable>
-
-            <View
-              testID="screenshot-protection-badge"
-              className="flex-row items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1"
-            >
-              <Ionicons name="shield-checkmark" size={12} color="#059669" />
-              <Text className="text-[10px] font-bold text-emerald-800">
-                {screenshotProtected ? 'Screenshots Blocked' : 'Privacy Shield'}
-              </Text>
-            </View>
           </View>
 
           {/* Quick Location / City Search Bar */}

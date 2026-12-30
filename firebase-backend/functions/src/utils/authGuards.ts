@@ -55,8 +55,16 @@ export async function assertActiveAuthenticatedUser(
   }
 
   const subRaw = String(data.subscriptionStatus ?? 'free');
+  const expiresAtMs =
+    typeof (data.subscriptionExpiresAt as { toMillis?: () => number } | undefined)?.toMillis ===
+    'function'
+      ? (data.subscriptionExpiresAt as { toMillis: () => number }).toMillis()
+      : null;
+  const isExpired = typeof expiresAtMs === 'number' && expiresAtMs <= Date.now();
   const subscriptionStatus =
-    subRaw === 'lite' || subRaw === 'plus' || subRaw === 'gold' ? subRaw : 'free';
+    !isExpired && (subRaw === 'lite' || subRaw === 'plus' || subRaw === 'gold')
+      ? subRaw
+      : 'free';
 
   return { uid, data, subscriptionStatus };
 }

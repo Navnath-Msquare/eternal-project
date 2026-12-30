@@ -47,7 +47,7 @@ export function SubscriptionsPage() {
             Subscriptions & Verified Payment Events
           </h2>
           <p className="text-sm text-slate-600">
-            Displays verified Google Play and Apple IAP records only. Unverified revenue is never fabricated.
+            Displays verified Razorpay, Google Play, and Apple IAP records only. Unverified revenue is never fabricated.
           </p>
         </div>
 
@@ -142,7 +142,10 @@ export function SubscriptionsPage() {
                         {o.userName || o.userCode || o.userId}
                       </td>
                       <td className="px-4 py-3">{o.planId}</td>
-                      <td className="px-4 py-3">${(o.amountCents / 100).toFixed(2)}</td>
+                      <td className="px-4 py-3">
+                        {o.currency === 'USD' ? '$' : '₹'}
+                        {(o.amountCents / 100).toFixed(2)}
+                      </td>
                       <td className="px-4 py-3 capitalize">{o.status}</td>
                       <td className="px-4 py-3 text-xs text-slate-500">
                         {o.createdAt ? new Date(o.createdAt).toLocaleString() : '—'}

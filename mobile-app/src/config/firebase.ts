@@ -259,8 +259,7 @@ export function getMobileFirebaseServices(): MobileFirebaseServices | null {
     };
     globalCache.__ETERNAL_MOBILE_FIREBASE__ = cachedMobileServices;
     return cachedMobileServices;
-  } catch (error) {
-    console.error('[Firebase] Mobile initialization failed:', error);
+  } catch {
     return null;
   }
 }

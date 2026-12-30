@@ -1023,7 +1023,7 @@ export async function fetchDashboardMetricDetails(
     targetLabel: 'Open Subscriptions',
     rows: subsData.paymentEvents.map((ev) => ({
       id: ev.eventId,
-      primary: `${ev.planId || 'Subscription'} • $${(ev.amountCents / 100).toFixed(2)}`,
+      primary: `${ev.planId || 'Subscription'} • ₹${(ev.amountCents / 100).toFixed(2)}`,
       secondary: `User: ${ev.userId} • Provider: ${ev.provider}`,
       meta: formatDateTime(ev.createdAt),
       badge: ev.verified ? 'verified' : ev.status,

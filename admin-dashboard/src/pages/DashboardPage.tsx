@@ -234,10 +234,13 @@ export function DashboardPage() {
       key: 'revenue_summary',
       label: 'Revenue Summary',
       value: analytics?.revenueAvailable
-        ? `$${(analytics.verifiedRevenueCents / 100).toFixed(2)}`
-        : '$0.00',
+        ? `₹${(analytics.verifiedRevenueCents / 100).toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`
+        : '₹0.00',
       subtitle: analytics?.revenueAvailable
-        ? 'Verified store purchases'
+        ? 'Verified payment revenue'
         : 'No verified payment events yet',
       waveTone: 'rose',
       iconBg: 'bg-[#6B0D20] text-white',
@@ -265,7 +268,7 @@ export function DashboardPage() {
           <div className="max-w-xl">
             <h2 className="text-2xl font-bold tracking-tight text-[#FFF4E0] sm:text-[26px]">
               {`Welcome, ${user?.displayName || user?.email || 'Super Admin'} `}{' '}
-              <span aria-hidden="true">👋</span>
+              <span aria-hidden="true"></span>
             </h2>
             <p className="mt-1.5 text-sm text-[#F5D7DF]/90">
               Trusted server-side platform metrics, moderation queues, and operational controls. Click any card to inspect live details.

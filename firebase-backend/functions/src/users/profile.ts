@@ -242,8 +242,8 @@ export async function handleSaveProfilePhotos(uid: string | undefined, data: unk
           await deleteMediaFile(filePath);
           try {
             await bucket.file(filePath).delete({ ignoreNotFound: true });
-          } catch (err) {
-            console.warn('[Storage] Failed to delete removed photo:', filePath, err);
+          } catch {
+            // Ignore storage cleanup errors when bucket is unavailable
           }
         })
     );

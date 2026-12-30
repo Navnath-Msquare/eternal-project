@@ -315,8 +315,8 @@ export async function purgeExpiredSelfieVideos(nowMs = Date.now()): Promise<numb
       await deleteMediaFile(videoPath);
       try {
         await storage.bucket().file(videoPath).delete({ ignoreNotFound: true });
-      } catch (err) {
-        console.warn('[VerificationCleanup] Failed to delete expired 5s video:', err);
+      } catch {
+        // Ignore storage cleanup errors when bucket is unavailable
       }
     }
 
@@ -444,9 +444,7 @@ export function triggerExpiredSelfieVideoSweepInBackground(): void {
     return;
   }
   lastVideoSweepMs = now;
-  void purgeExpiredSelfieVideos(now).catch((err) => {
-    console.warn('[VerificationCleanup] Background sweep warning:', err);
-  });
+  void purgeExpiredSelfieVideos(now).catch(() => undefined);
 }
 
 export const cleanupExpiredSelfieVideos = onSchedule('every 60 minutes', async () => {

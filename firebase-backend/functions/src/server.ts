@@ -280,7 +280,6 @@ export function createStandaloneServer(): http.Server {
           sendJson(res, 400, { error: 'Invalid JSON body' });
           return;
         }
-        console.error('[MediaUpload] Failed:', err);
         sendJson(res, 500, { error: 'Media upload failed' });
       }
       return;
@@ -338,8 +337,7 @@ export function createStandaloneServer(): http.Server {
           return;
         }
         res.end(file.buffer);
-      } catch (err) {
-        console.error('[MediaServe] Failed:', err);
+      } catch {
         sendJson(res, 500, { error: 'Failed to serve media.' });
       }
       return;
@@ -372,7 +370,6 @@ export function createStandaloneServer(): http.Server {
           sendJson(res, 400, { error: 'Invalid JSON body' });
           return;
         }
-        console.error(`[HTTP Trigger Error] ${triggerName}:`, err);
         sendJson(res, 500, { error: 'Internal server error' });
       }
       return;
@@ -433,8 +430,7 @@ export function createStandaloneServer(): http.Server {
             token: decoded,
             rawToken: idToken,
           };
-        } catch (err) {
-          console.warn(`[Auth] Invalid bearer token on ${triggerName}:`, err);
+        } catch {
           sendJson(res, 401, {
             error: {
               status: 'UNAUTHENTICATED',
@@ -459,7 +455,6 @@ export function createStandaloneServer(): http.Server {
         sendJson(res, err.httpErrorCode.status, { error: err.toJSON() });
         return;
       }
-      console.error(`[Callable Error] ${triggerName}:`, err);
       sendJson(res, 500, {
         error: {
           status: 'INTERNAL',
@@ -474,9 +469,7 @@ function startBackgroundMaintenance(): void {
   const timer = setInterval(() => {
     void import('./users/verification')
       .then(({ purgeExpiredSelfieVideos }) => purgeExpiredSelfieVideos())
-      .catch((err) => {
-        console.error('[Maintenance] Failed to purge expired selfie videos:', err);
-      });
+      .catch(() => undefined);
   }, SELFIE_CLEANUP_INTERVAL_MS);
   timer.unref();
 }

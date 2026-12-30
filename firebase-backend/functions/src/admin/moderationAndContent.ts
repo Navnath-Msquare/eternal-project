@@ -236,8 +236,8 @@ export async function handleAdminModeratePhoto(
     await deleteMediaFile(targetPhoto.storagePath);
     try {
       await storage.bucket().file(targetPhoto.storagePath).delete({ ignoreNotFound: true });
-    } catch (err) {
-      console.warn('[PhotoModeration] Storage delete warning:', err);
+    } catch {
+      // Ignore storage cleanup errors when bucket is unavailable
     }
   }
 

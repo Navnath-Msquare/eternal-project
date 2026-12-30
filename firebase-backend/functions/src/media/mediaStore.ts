@@ -94,8 +94,8 @@ export async function deleteMediaFile(storagePath: string): Promise<void> {
   try {
     const db = await getMongoDb();
     await db.collection<MediaDocument>(COLLECTION).deleteOne({ _id: storagePath });
-  } catch (err) {
-    console.warn('[MediaStore] Mongo delete warning:', storagePath, err);
+  } catch {
+    // Ignore storage cleanup errors when Mongo is offline
   }
 }
 
@@ -104,7 +104,7 @@ export async function deleteUserMediaFiles(uid: string): Promise<void> {
   try {
     const db = await getMongoDb();
     await db.collection<MediaDocument>(COLLECTION).deleteMany({ ownerUid: uid });
-  } catch (err) {
-    console.warn('[MediaStore] Mongo prefix delete warning:', uid, err);
+  } catch {
+    // Ignore storage prefix cleanup errors when Mongo is offline
   }
 }

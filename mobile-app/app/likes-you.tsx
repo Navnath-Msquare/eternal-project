@@ -19,7 +19,7 @@ const likesCacheByUid = new Map<
 export default function LikesYouScreen() {
   const router = useRouter();
   const { user, isConfigured } = useMobileAuth();
-  const screenshotProtected = useScreenshotProtection(true, 'eternal-likes');
+  useScreenshotProtection(true, 'eternal-likes');
   const cachedLikes = user?.uid ? likesCacheByUid.get(user.uid) : undefined;
 
   const [likes, setLikes] = useState<LikesYouItem[]>(cachedLikes?.likes ?? []);
@@ -94,18 +94,7 @@ export default function LikesYouScreen() {
         <View className="pt-3 pb-2">
           <View className="flex-row items-center justify-between">
             <View>
-              <View className="flex-row items-center gap-2">
-                <Text className="text-2xl font-bold text-[#1E1113]">Likes You</Text>
-                <View
-                  testID="likes-screenshot-protection-badge"
-                  className="flex-row items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5"
-                >
-                  <Ionicons name="shield-checkmark" size={12} color="#059669" />
-                  <Text className="text-[10px] font-bold text-emerald-800">
-                    {screenshotProtected ? 'Screenshots Blocked' : 'Privacy Shield'}
-                  </Text>
-                </View>
-              </View>
+              <Text className="text-2xl font-bold text-[#1E1113]">Likes You</Text>
               <Text className="mt-0.5 text-xs font-semibold text-[#4A0E17]">
                 {totalCount} {totalCount === 1 ? 'person likes' : 'people like'} you
               </Text>

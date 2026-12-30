@@ -112,13 +112,11 @@ export function generateOrderId(seed?: string): string {
   return `ORD-${y}${m}${day}-${suffix}`;
 }
 
-async function safeMongoSync(operationName: string, runner: () => Promise<void>): Promise<void> {
+async function safeMongoSync(_operationName: string, runner: () => Promise<void>): Promise<void> {
   if (process.env.VITEST || process.env.DISABLE_MONGO_SYNC === 'true') {
     return;
   }
-  const task = runner().catch((err) => {
-    console.warn(`[MongoDB Sync] ${operationName} skipped:`, err instanceof Error ? err.message : err);
-  });
+  const task = runner().catch(() => undefined);
   if (process.env.WAIT_FOR_MONGO_SYNC === 'true') {
     await task;
     return;

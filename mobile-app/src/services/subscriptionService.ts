@@ -14,6 +14,10 @@ export interface SubscriptionPlanOption {
   title: string;
   tier: 'lite' | 'plus' | 'gold';
   billingPeriod: 'Monthly' | 'Yearly';
+  priceInr: number;
+  priceDisplay: string;
+  perMonthDisplay: string;
+  savingsBadge?: string;
   badge?: string;
   benefits: string[];
 }
@@ -21,61 +25,117 @@ export interface SubscriptionPlanOption {
 export const SUBSCRIPTION_PLAN_OPTIONS: readonly SubscriptionPlanOption[] = [
   {
     planId: 'lite_monthly',
-    title: 'Eternal Lite (Monthly)',
+    title: 'Eternal Lite',
     tier: 'lite',
     billingPeriod: 'Monthly',
+    priceInr: 199,
+    priceDisplay: '₹199',
+    perMonthDisplay: '₹199 / month',
     badge: 'Budget Filter Pass',
     benefits: [
-      'Affordable budget tier for price-sensitive members',
-      'Extra Verified-only & Lifestyle filters',
-      'Custom location boundary search',
+      'Verified-only & Lifestyle discovery filters',
+      'Custom city & distance boundary search',
+      '20 daily likes & standard matching',
     ],
   },
   {
     planId: 'lite_yearly',
-    title: 'Eternal Lite (Yearly)',
+    title: 'Eternal Lite',
     tier: 'lite',
     billingPeriod: 'Yearly',
-    badge: 'Best Budget Savings',
+    priceInr: 1499,
+    priceDisplay: '₹1,499',
+    perMonthDisplay: '₹125 / month billed yearly',
+    savingsBadge: 'Save 37%',
+    badge: 'Budget Filter Pass',
     benefits: [
-      'Extra Verified-only & Lifestyle filters all year',
-      'Custom location boundary search',
-      'Lower monthly equivalent rate',
+      'Verified-only & Lifestyle discovery filters all year',
+      'Custom city & distance boundary search',
+      'Best annual rate for casual filtering',
     ],
   },
   {
     planId: 'plus_monthly',
-    title: 'Eternal Plus (Monthly)',
+    title: 'Eternal Plus',
     tier: 'plus',
     billingPeriod: 'Monthly',
-    benefits: ['200 daily likes', 'See who likes you', 'All Lite filters & ad-free'],
+    priceInr: 499,
+    priceDisplay: '₹499',
+    perMonthDisplay: '₹499 / month',
+    badge: 'Most Popular',
+    benefits: [
+      '200 daily likes (10x more than Free)',
+      'See everyone who liked you instantly',
+      'All Lite Verified & Lifestyle filters included',
+    ],
   },
   {
     planId: 'plus_yearly',
-    title: 'Eternal Plus (Yearly)',
+    title: 'Eternal Plus',
     tier: 'plus',
     billingPeriod: 'Yearly',
-    benefits: ['200 daily likes', 'See who likes you', 'Best value annual billing'],
+    priceInr: 3499,
+    priceDisplay: '₹3,499',
+    perMonthDisplay: '₹292 / month billed yearly',
+    savingsBadge: 'Save 42%',
+    badge: 'Most Popular',
+    benefits: [
+      '200 daily likes every day',
+      'Full Likes You access without limits',
+      'All Lite Verified & Lifestyle filters included',
+    ],
   },
   {
     planId: 'gold_monthly',
-    title: 'Eternal Gold (Monthly)',
+    title: 'Eternal Gold',
     tier: 'gold',
     billingPeriod: 'Monthly',
-    benefits: ['200 daily likes', 'Full Likes You access', 'Priority discovery visibility'],
+    priceInr: 899,
+    priceDisplay: '₹899',
+    perMonthDisplay: '₹899 / month',
+    badge: 'VIP Priority',
+    benefits: [
+      'Priority discovery visibility (seen first)',
+      '200 daily likes & full Likes You unlock',
+      'All Verified, Lifestyle & Location boundary filters',
+    ],
   },
   {
     planId: 'gold_yearly',
-    title: 'Eternal Gold (Yearly)',
+    title: 'Eternal Gold',
     tier: 'gold',
     billingPeriod: 'Yearly',
-    benefits: ['All Gold perks', 'Full Likes You access', 'Maximum annual savings'],
+    priceInr: 5999,
+    priceDisplay: '₹5,999',
+    perMonthDisplay: '₹500 / month billed yearly',
+    savingsBadge: 'Save 44%',
+    badge: 'VIP Priority',
+    benefits: [
+      'Priority discovery visibility all year',
+      '200 daily likes & full Likes You unlock',
+      'All Verified, Lifestyle & Location boundary filters',
+    ],
   },
 ] as const;
 
 export interface UserSubscriptionStatusInfo {
   subscriptionStatus: 'free' | 'lite' | 'plus' | 'gold';
+  activePlanId: string | null;
+  provider: string | null;
   expiresAtIso: string | null;
+}
+
+const TIER_RANK: Record<UserSubscriptionStatusInfo['subscriptionStatus'], number> = {
+  free: 0,
+  lite: 1,
+  plus: 2,
+  gold: 3,
+};
+
+export function getSubscriptionTierRank(
+  tier: UserSubscriptionStatusInfo['subscriptionStatus']
+): number {
+  return TIER_RANK[tier] ?? 0;
 }
 
 export async function fetchUserSubscriptionStatus(
@@ -83,27 +143,42 @@ export async function fetchUserSubscriptionStatus(
 ): Promise<UserSubscriptionStatusInfo> {
   const services = getMobileFirebaseServices();
   if (!services) {
-    return { subscriptionStatus: 'free', expiresAtIso: null };
+    return {
+      subscriptionStatus: 'free',
+      activePlanId: null,
+      provider: null,
+      expiresAtIso: null,
+    };
   }
 
   const snap = await getDoc(doc(services.db, 'users', uid));
   const data = snap.data() ?? {};
-  const tier =
+  const expiresAtDate = data.subscriptionExpiresAt?.toDate?.() ?? null;
+  const isExpired = expiresAtDate instanceof Date && expiresAtDate.getTime() <= Date.now();
+  const rawTier =
     data.subscriptionStatus === 'lite' ||
     data.subscriptionStatus === 'plus' ||
     data.subscriptionStatus === 'gold'
       ? data.subscriptionStatus
       : 'free';
 
+  const tier = isExpired ? 'free' : rawTier;
+
   return {
     subscriptionStatus: tier,
-    expiresAtIso: data.subscriptionExpiresAt?.toDate?.()?.toISOString?.() ?? null,
+    activePlanId: !isExpired && typeof data.subscriptionPlanId === 'string'
+      ? data.subscriptionPlanId
+      : null,
+    provider: !isExpired && typeof data.subscriptionProvider === 'string'
+      ? data.subscriptionProvider
+      : null,
+    expiresAtIso: expiresAtDate instanceof Date ? expiresAtDate.toISOString() : null,
   };
 }
 
 /**
  * Initiates platform store purchase verification against the trusted backend.
- * Never grants client-side entitlements without backend store receipt verification.
+ * Never grants client-side entitlements without backend payment/receipt verification.
  */
 export async function verifyStorePurchaseWithBackend(params: {
   planId: SubscriptionPlanOption['planId'];
@@ -119,7 +194,7 @@ export async function verifyStorePurchaseWithBackend(params: {
   if (Platform.OS === 'ios') {
     if (!params.transactionId || !params.signedTransactionInfo) {
       throw new Error(
-        'Connect react-native-iap / StoreKit 2 in an EAS native iOS build to supply a signed App Store transaction.'
+        'Store checkout is pending payment gateway setup. Razorpay test checkout will launch here once keys are configured.'
       );
     }
     const callable = httpsCallable<
@@ -136,7 +211,7 @@ export async function verifyStorePurchaseWithBackend(params: {
 
   if (!params.purchaseToken) {
     throw new Error(
-      'Connect Google Play Billing in an EAS Android build to supply a verified Play purchaseToken.'
+      'Payment gateway setup in progress. Razorpay test checkout will open here once your Razorpay test key is connected.'
     );
   }
   const callable = httpsCallable<

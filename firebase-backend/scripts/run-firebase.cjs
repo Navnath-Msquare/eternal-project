@@ -136,6 +136,12 @@ if (isEmulatorStart || args[0] === 'emulators:exec') {
   cleanupOrphanedProjectEmulators();
 }
 
+const hasOnlyFlag = args.some((a) => a === '--only' || a.startsWith('--only='));
+const effectiveArgs =
+  isEmulatorStart && !hasOnlyFlag
+    ? [...args, '--only', 'auth,firestore,storage,hosting']
+    : args;
+
 const env = {
   ...process.env,
   FUNCTIONS_DISCOVERY_TIMEOUT: process.env.FUNCTIONS_DISCOVERY_TIMEOUT || '60',
@@ -149,16 +155,38 @@ if (jdk21) {
 
 const firebaseBin = require.resolve('firebase-tools/lib/bin/firebase.js');
 
-const child = spawn(process.execPath, [firebaseBin, ...args], {
+const child = spawn(process.execPath, [firebaseBin, ...effectiveArgs], {
   stdio: 'inherit',
   env,
 });
 
+let functionsChild = null;
 if (isEmulatorStart) {
+  const functionsDir = path.join(__dirname, '../functions');
+  const serverEntry = path.join(functionsDir, 'lib/server.js');
+  functionsChild = spawn(process.execPath, [serverEntry], {
+    cwd: functionsDir,
+    stdio: 'inherit',
+    env: {
+      ...env,
+      PORT: '5001',
+      APP_ENVIRONMENT: 'local',
+      FUNCTIONS_EMULATOR: 'true',
+      GCLOUD_PROJECT: 'demo-eternal-week1',
+      FIREBASE_PROJECT_ID: 'demo-eternal-week1',
+      FIREBASE_STORAGE_BUCKET: 'demo-eternal-week1.firebasestorage.app',
+      FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
+      FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+      FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199',
+    },
+  });
   void autoSeedLocalAdminsWhenReady();
 }
 
 const forwardSignal = (signal) => {
+  if (functionsChild && !functionsChild.killed) {
+    functionsChild.kill(signal);
+  }
   if (!child.killed) {
     child.kill(signal);
   }
@@ -168,6 +196,9 @@ process.on('SIGINT', () => forwardSignal('SIGINT'));
 process.on('SIGTERM', () => forwardSignal('SIGTERM'));
 
 child.on('exit', (code) => {
+  if (functionsChild && !functionsChild.killed) {
+    functionsChild.kill();
+  }
   cleanupOrphanedProjectEmulators();
   process.exit(code ?? 0);
 });

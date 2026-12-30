@@ -150,8 +150,7 @@ export async function dispatchUserNotification(params: {
     }
 
     return { pushed: response.successCount };
-  } catch (err) {
-    console.warn('[Notifications] FCM multicast skipped/failed:', err);
+  } catch {
     return { pushed: 0 };
   }
 }

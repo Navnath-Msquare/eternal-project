@@ -137,8 +137,8 @@ export async function executeServerAccountDeletion(
   try {
     const { deleteUserMediaFiles } = await import('../media/mediaStore');
     await deleteUserMediaFiles(targetUid);
-  } catch (err) {
-    console.warn('[AccountDeletion] MediaStore cleanup warning:', err);
+  } catch {
+    // Ignore cleanup failures if media store is unavailable
   }
 
   try {
@@ -147,21 +147,15 @@ export async function executeServerAccountDeletion(
       bucket.deleteFiles({ prefix: `users/${targetUid}/` }),
       bucket.deleteFiles({ prefix: `verifications/${targetUid}/` }),
     ]);
-  } catch (err) {
-    console.warn('[AccountDeletion] Storage cleanup warning:', err);
+  } catch {
+    // Ignore storage cleanup errors when bucket is unavailable
   }
 
   // Delete Firebase Auth account
   try {
     await auth.deleteUser(targetUid);
-  } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code: unknown }).code)
-        : '';
-    if (code !== 'auth/user-not-found') {
-      console.warn('[AccountDeletion] Auth deleteUser warning:', err);
-    }
+  } catch {
+    // Ignore if auth user is already removed
   }
 
   return { deleted: true, uid: targetUid };

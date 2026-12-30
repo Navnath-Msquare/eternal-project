@@ -43,8 +43,8 @@ async function createIndexSafe(
 ) {
   try {
     await db.collection(collectionName).createIndex(spec, options);
-  } catch (err) {
-    console.warn(`[MongoDB] Index creation notice on ${collectionName}:`, err);
+  } catch {
+    // Ignore duplicate or deferred index creation notices
   }
 }
 

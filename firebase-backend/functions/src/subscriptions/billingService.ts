@@ -12,12 +12,12 @@ import { assertActiveAuthenticatedUser, assertAdminRole } from '../utils/authGua
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
 
 export const SUBSCRIPTION_PLANS = {
-  lite_monthly: { tier: 'lite', priceCents: 299, durationDays: 30 },
-  lite_yearly: { tier: 'lite', priceCents: 2499, durationDays: 365 },
-  plus_monthly: { tier: 'plus', priceCents: 999, durationDays: 30 },
-  plus_yearly: { tier: 'plus', priceCents: 7999, durationDays: 365 },
-  gold_monthly: { tier: 'gold', priceCents: 1999, durationDays: 30 },
-  gold_yearly: { tier: 'gold', priceCents: 14999, durationDays: 365 },
+  lite_monthly: { tier: 'lite', priceCents: 19900, currency: 'INR', durationDays: 30 },
+  lite_yearly: { tier: 'lite', priceCents: 149900, currency: 'INR', durationDays: 365 },
+  plus_monthly: { tier: 'plus', priceCents: 49900, currency: 'INR', durationDays: 30 },
+  plus_yearly: { tier: 'plus', priceCents: 349900, currency: 'INR', durationDays: 365 },
+  gold_monthly: { tier: 'gold', priceCents: 89900, currency: 'INR', durationDays: 30 },
+  gold_yearly: { tier: 'gold', priceCents: 599900, currency: 'INR', durationDays: 365 },
 } as const;
 
 export type PlanId = keyof typeof SUBSCRIPTION_PLANS;
@@ -29,7 +29,7 @@ export function hashPurchaseToken(rawToken: string): string {
 export interface VerifiedPurchaseTransitionInput {
   userId: string;
   planId: PlanId;
-  provider: 'google_play' | 'apple_iap';
+  provider: 'google_play' | 'apple_iap' | 'razorpay';
   externalTransactionId: string;
   purchaseToken: string;
   eventId: string;
@@ -38,6 +38,7 @@ export interface VerifiedPurchaseTransitionInput {
   periodStartMs: number;
   periodEndMs: number;
   verified: boolean;
+  currency?: 'INR' | 'USD';
 }
 
 /**
@@ -111,6 +112,7 @@ export async function applyVerifiedSubscriptionTransition(
       input.periodEndMs > Date.now();
     const nextUserTier = grantsPremium ? plan.tier : 'free';
     const amountCents = input.status === 'active' ? plan.priceCents : 0;
+    const currency = input.currency ?? plan.currency ?? 'INR';
 
     tx.set(orderRef, {
       orderId,
@@ -125,7 +127,7 @@ export async function applyVerifiedSubscriptionTransition(
       provider: input.provider,
       externalTransactionId: input.externalTransactionId,
       amountCents,
-      currency: 'USD',
+      currency,
       status: input.status,
       autoRenew: input.autoRenew,
       verified: true,
@@ -144,6 +146,7 @@ export async function applyVerifiedSubscriptionTransition(
       planId: input.planId,
       status: input.status,
       amountCents,
+      currency,
       verified: true,
       createdAt: now,
     });
@@ -185,6 +188,8 @@ export async function applyVerifiedSubscriptionTransition(
     tx.update(userRef, {
       userCode,
       subscriptionStatus: nextUserTier,
+      subscriptionPlanId: grantsPremium ? input.planId : null,
+      subscriptionProvider: grantsPremium ? input.provider : null,
       subscriptionExpiresAt: Timestamp.fromMillis(input.periodEndMs),
       latestOrderId: orderId,
       orderIds: FieldValue.arrayUnion(orderId),
@@ -215,7 +220,7 @@ export async function applyVerifiedSubscriptionTransition(
       provider: input.provider,
       externalTransactionId: input.externalTransactionId,
       amountCents: txResult.amountCents ?? 0,
-      currency: 'USD',
+      currency: input.currency ?? plan.currency ?? 'INR',
       status: input.status,
       autoRenew: input.autoRenew,
       verified: true,
@@ -534,7 +539,7 @@ export async function handleAdminListSubscriptions(
         provider: String(o.provider ?? ''),
         externalTransactionId: String(o.externalTransactionId ?? ''),
         amountCents: Number(o.amountCents ?? 0),
-        currency: String(o.currency ?? 'USD'),
+        currency: String(o.currency ?? 'INR'),
         status: String(o.status ?? ''),
         autoRenew: Boolean(o.autoRenew),
         verified: Boolean(o.verified),

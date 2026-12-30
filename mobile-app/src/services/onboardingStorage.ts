@@ -9,8 +9,7 @@ export async function getOnboardingCompleted(): Promise<boolean> {
   try {
     const value = await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY);
     return value === 'true';
-  } catch (error) {
-    console.warn('[OnboardingStorage] Failed to read onboarding state:', error);
+  } catch {
     return false;
   }
 }
@@ -25,7 +24,7 @@ export async function setOnboardingCompleted(completed = true): Promise<void> {
     } else {
       await AsyncStorage.removeItem(ONBOARDING_COMPLETED_KEY);
     }
-  } catch (error) {
-    console.warn('[OnboardingStorage] Failed to persist onboarding state:', error);
+  } catch {
+    // Ignore local persistence write errors
   }
 }

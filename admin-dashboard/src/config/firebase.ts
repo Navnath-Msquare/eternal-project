@@ -110,8 +110,7 @@ export function getFirebaseServices(): AdminFirebaseServices | null {
       apiBaseUrl: getApiBaseUrl(),
     };
     return cachedServices;
-  } catch (error) {
-    console.error('[Firebase] Failed to initialize admin Firebase services:', error);
+  } catch {
     return null;
   }
 }
