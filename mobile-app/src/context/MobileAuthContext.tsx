@@ -100,19 +100,47 @@ export function MobileAuthProvider({ children, testValue }: MobileAuthProviderPr
         return;
       }
 
-      // Unblock UI immediately while hydrating cached profile and refreshing in background.
-      setUser(firebaseUser);
-      setAuthLoading(false);
-
-      const cached =
+      const freshLoginMeta =
         consumeCachedVerificationMeta(firebaseUser.uid) ??
         verifiedCacheRef.get(firebaseUser.uid) ??
         null;
-      if (cached) {
-        verifiedCacheRef.set(firebaseUser.uid, cached);
-        setProfile(cached.registered ? cached.profile : null);
+      if (freshLoginMeta) {
+        setUser(firebaseUser);
+        setAuthLoading(false);
+        verifiedCacheRef.set(firebaseUser.uid, freshLoginMeta);
+        setProfile(freshLoginMeta.registered ? freshLoginMeta.profile : null);
         return;
       }
+
+      // Verify restored token before mounting Firestore listeners so stale emulator/live tokens
+      // are cleared silently without triggering Firestore Watch auth/invalid-refresh-token errors.
+      try {
+        await firebaseUser.getIdToken();
+      } catch (err) {
+        if (!active) return;
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code: unknown }).code)
+            : '';
+        const msg = err instanceof Error ? err.message : '';
+        if (
+          code === 'auth/invalid-refresh-token' ||
+          code === 'auth/user-token-expired' ||
+          code === 'auth/user-not-found' ||
+          msg.includes('invalid-refresh-token')
+        ) {
+          await signOutMobileUser().catch(() => undefined);
+          void writeCachedMobileProfile(firebaseUser.uid, null);
+          setUser(null);
+          setProfile(null);
+          setAuthLoading(false);
+          return;
+        }
+      }
+
+      if (!active) return;
+      setUser(firebaseUser);
+      setAuthLoading(false);
 
       const localProfile = await readCachedMobileProfile(firebaseUser.uid);
       if (!active) return;
@@ -122,7 +150,6 @@ export function MobileAuthProvider({ children, testValue }: MobileAuthProviderPr
       }
 
       try {
-        await firebaseUser.getIdToken();
         const status = await fetchRegistrationStatus(firebaseUser.uid);
         if (!active) return;
         verifiedCacheRef.set(firebaseUser.uid, status);
